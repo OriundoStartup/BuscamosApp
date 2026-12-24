@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import {
   Compass,
@@ -43,6 +44,7 @@ export default function EncontradoPage() {
   );
   const [estimatedAge, setEstimatedAge] = useState<number | ''>('');
   const [reporterPhone, setReporterPhone] = useState('');
+  const [consent, setConsent] = useState(false);
   const [turnstileToken, setTurnstileToken] = useState('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -65,10 +67,7 @@ export default function EncontradoPage() {
         setLat(pos.coords.latitude);
         setLng(pos.coords.longitude);
         setIsGettingGps(false);
-        setGpsMessage('📍 Coordenadas capturadas con éxito');
-        if (!foundLocation) {
-          setFoundLocation(`Cerca de lat: ${pos.coords.latitude.toFixed(4)}, lng: ${pos.coords.longitude.toFixed(4)}`);
-        }
+        setGpsMessage('Ubicación GPS guardada de forma interna (escribe una referencia pública de calle abajo).');
       },
       (err) => {
         console.warn('Error GPS:', err);
@@ -89,6 +88,10 @@ export default function EncontradoPage() {
     }
     if (!reporterPhone.trim() || reporterPhone.trim().length < 8) {
       setErrorMsg('Ingresa tu teléfono de contacto para que Carabineros o la familia te ubiquen');
+      return;
+    }
+    if (!consent) {
+      setErrorMsg('Debes aceptar el uso de tu teléfono solo para coordinar la búsqueda');
       return;
     }
     if (!turnstileToken) {
@@ -193,12 +196,16 @@ export default function EncontradoPage() {
                     key={m.id}
                     className="p-4 rounded-2xl border-2 border-slate-200 hover:border-slate-400 transition-all flex items-center gap-4 bg-slate-50"
                   >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={m.photo_url || '/placeholder-avatar.png'}
-                      alt={m.full_name}
-                      className="w-16 h-16 rounded-xl object-cover border border-slate-300 flex-shrink-0"
-                    />
+                    <div className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-300 flex-shrink-0">
+                      <Image
+                        src={m.photo_url || '/placeholder-avatar.svg'}
+                        alt={m.full_name}
+                        fill
+                        sizes="64px"
+                        className="object-cover"
+                        unoptimized={(m.photo_url || '/placeholder-avatar.svg').startsWith('/')}
+                      />
+                    </div>
                     <div className="flex-1 min-w-0">
                       <h3 className="font-black text-base text-slate-950 truncate">
                         {m.full_name} {m.nickname && `("${m.nickname}")`}
@@ -323,8 +330,8 @@ export default function EncontradoPage() {
               </div>
             </div>
 
-            {/* 3. Estado de la persona (un toque) */}
-            <div className="space-y-2">
+            {/* 3. Estado de la persona y edad estimada */}
+            <div className="space-y-3">
               <label className="block text-base font-bold text-slate-900">
                 3. Estado de la persona
               </label>
@@ -348,6 +355,22 @@ export default function EncontradoPage() {
                   </button>
                 ))}
               </div>
+
+              <div>
+                <label htmlFor="estimated-age" className="block text-xs font-bold text-slate-700 mb-1">
+                  Edad aproximada (opcional, mejora la búsqueda de coincidencias)
+                </label>
+                <input
+                  id="estimated-age"
+                  type="number"
+                  min={18}
+                  max={130}
+                  value={estimatedAge}
+                  onChange={(e) => setEstimatedAge(e.target.value ? Number(e.target.value) : '')}
+                  placeholder="Ej. 75"
+                  className="w-full sm:w-40 p-3 bg-white border-2 border-slate-300 rounded-xl text-base min-h-[48px]"
+                />
+              </div>
             </div>
 
             {/* 4. Teléfono de contacto de quien ayuda */}
@@ -367,6 +390,20 @@ export default function EncontradoPage() {
               <p className="text-xs text-slate-500">
                 Solo para que Carabineros o el familiar te llamen de inmediato.
               </p>
+            </div>
+
+            {/* Consentimiento Ley 19.628 / 21.719 */}
+            <div className="p-3 bg-slate-100 rounded-xl border border-slate-300 flex items-start gap-3">
+              <input
+                id="found-consent"
+                type="checkbox"
+                checked={consent}
+                onChange={(e) => setConsent(e.target.checked)}
+                className="w-6 h-6 mt-0.5 rounded border-2 border-slate-400 text-emerald-600 focus:ring-emerald-500 flex-shrink-0 cursor-pointer"
+              />
+              <label htmlFor="found-consent" className="text-xs sm:text-sm text-slate-800 leading-snug cursor-pointer">
+                Autorizo que mi teléfono se resguarde de forma privada para coordinar la ubicación de esta persona conforme a la <strong>Ley 19.628</strong> y <strong>Ley 21.719</strong>. <span className="text-red-600">*</span>
+              </label>
             </div>
 
             {/* CAPTCHA Turnstile */}

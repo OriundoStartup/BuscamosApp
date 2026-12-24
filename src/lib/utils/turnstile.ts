@@ -1,30 +1,45 @@
 /**
- * Verificación en el servidor de tokens de Cloudflare Turnstile
+ * Verificación en el servidor de tokens de Cloudflare Turnstile (fail-closed en producción)
  */
+
+const CLOUDFLARE_TEST_SECRET_PREFIX = '1x00000000';
 
 export async function verifyTurnstileToken(
   token: string,
   remoteIp?: string
 ): Promise<{ success: boolean; errorCodes?: string[] }> {
-  const secretKey = process.env.TURNSTILE_SECRET_KEY;
-
-  // En entorno de desarrollo o prueba local sin secret key configurada
-  if (!secretKey || secretKey === 'tu-turnstile-secret-key' || secretKey.startsWith('1x0000000000000000000000000000000AA')) {
-    // Si se usa la clave de prueba de Cloudflare o mock
-    if (token === 'mock-turnstile-token' || token.startsWith('XXXX.') || secretKey?.startsWith('1x00000000')) {
-      return { success: true };
-    }
+  if (!token || typeof token !== 'string') {
+    return { success: false, errorCodes: ['missing-input-response'] };
   }
 
-  if (!token) {
-    return { success: false, errorCodes: ['missing-input-response'] };
+  const secretKey = process.env.TURNSTILE_SECRET_KEY;
+  const isProd = process.env.NODE_ENV === 'production';
+
+  // Fail-closed en producción si falta la clave secreta real
+  if (!secretKey || secretKey === 'tu-turnstile-secret-key') {
+    if (isProd) {
+      console.error('TURNSTILE_SECRET_KEY no configurada en producción.');
+      return { success: false, errorCodes: ['missing-input-secret'] };
+    }
+    return token === 'dev-turnstile-token'
+      ? { success: true }
+      : { success: false, errorCodes: ['invalid-dev-token'] };
+  }
+
+  // En desarrollo/pruebas, las claves oficiales de prueba de Cloudflare solo se aceptan fuera de producción
+  if (secretKey.startsWith(CLOUDFLARE_TEST_SECRET_PREFIX)) {
+    if (isProd) {
+      console.error('Clave de prueba de Turnstile detectada en producción.');
+      return { success: false, errorCodes: ['test-secret-in-production'] };
+    }
+    return { success: true };
   }
 
   try {
     const formData = new URLSearchParams();
-    formData.append('secret', secretKey || '');
+    formData.append('secret', secretKey);
     formData.append('response', token);
-    if (remoteIp) {
+    if (remoteIp && remoteIp !== 'unknown') {
       formData.append('remoteip', remoteIp);
     }
 
@@ -36,15 +51,17 @@ export async function verifyTurnstileToken(
       },
     });
 
+    if (!res.ok) {
+      return { success: false, errorCodes: ['siteverify-http-error'] };
+    }
+
     const data = await res.json();
     return {
-      success: !!data.success,
+      success: Boolean(data.success),
       errorCodes: data['error-codes'],
     };
   } catch (error) {
-    console.error('Error al validar Turnstile con Cloudflare:', error);
-    // En caso de caída de la red externa en pruebas, permitir fallback seguro si se define
+    console.error('Error al validar Turnstile con Cloudflare:', error instanceof Error ? error.message : 'unknown');
     return { success: false, errorCodes: ['verification-failed'] };
   }
 }
-

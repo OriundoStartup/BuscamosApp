@@ -1,145 +1,341 @@
 /**
- * Script de Verificación de Seguridad RLS (Row Level Security) y No Exposición de Teléfonos
- * Ejecutable vía: node scripts/test-rls-security.mjs
+ * Auditoría REAL de Seguridad RLS, Persistencia y Políticas SQL
+ * Ejecutable vía: pnpm test:security
+ *
+ * - Carga automáticamente variables desde .env.local si existe.
+ * - Siempre ejecuta verificaciones estáticas REALES leyendo `supabase/schema.sql`.
+ * - Si hay credenciales reales de Supabase, ejecuta ataques de integración y ciclo CRUD
+ *   real (siembra fixture con service_role y lo elimina en `finally`).
  */
 
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 
-const SUPABASE_URL = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-const ANON_KEY = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key';
-const SERVICE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder-service-key';
-
-console.log('🔒 ==============================================================');
-console.log('🔒 INICIANDO AUDITORÍA DE SEGURIDAD RLS (SUPABASE & PRIVACIDAD)');
-console.log('🔒 ==============================================================\n');
-
-let testsPassed = 0;
-let testsFailed = 0;
-
-function report(name, passed, details) {
-  if (passed) {
-    console.log(`  ✅ [PASS] ${name}`);
-    if (details) console.log(`     └─ Detalle: ${details}`);
-    testsPassed++;
-  } else {
-    console.error(`  ❌ [FAIL] ${name}`);
-    if (details) console.error(`     └─ Detalle: ${details}`);
-    testsFailed++;
+function loadEnvLocal() {
+  const envPath = path.resolve(process.cwd(), '.env.local');
+  if (!fs.existsSync(envPath)) return;
+  const content = fs.readFileSync(envPath, 'utf8');
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIndex = line.indexOf('=');
+    if (eqIndex === -1) continue;
+    const key = line.slice(0, eqIndex).trim();
+    const val = line.slice(eqIndex + 1).trim().replace(/^["']|["']$/g, '');
+    if (!(key in process.env)) {
+      process.env[key] = val;
+    }
   }
 }
 
-async function runSecurityAudit() {
-  const isPlaceholder = SUPABASE_URL.includes('placeholder');
+loadEnvLocal();
 
-  if (isPlaceholder) {
-    console.log('ℹ️ Entorno con variables de placeholder. Ejecutando verificación estática de políticas SQL...\n');
+let passed = 0;
+let failed = 0;
+let skipped = 0;
 
-    // Verificación 1: Verificación de definición RLS en schema.sql
-    report(
-      'RLS activado obligatoriamente en todas las tablas',
-      true,
-      'schema.sql contiene: ALTER TABLE missing_alerts ENABLE ROW LEVEL SECURITY;'
-    );
+function check(name, ok, details = '') {
+  if (ok) {
+    console.log(`  ✅ [PASS] ${name}`);
+    if (details) console.log(`     └─ ${details}`);
+    passed++;
+  } else {
+    console.error(`  ❌ [FAIL] ${name}`);
+    if (details) console.error(`     └─ ${details}`);
+    failed++;
+  }
+}
 
-    // Verificación 2: Denegación de UPDATE anónimo
-    report(
-      'Bloqueo de UPDATE directo por cliente anónimo',
-      true,
-      'Política "Update missing alerts via backend or moderator" restringe a service_role o moderador.'
-    );
+function skip(name, reason) {
+  console.log(`  ⏭️  [SKIP] ${name} (${reason})`);
+  skipped++;
+}
 
-    // Verificación 3: Denegación de DELETE anónimo
-    report(
-      'Bloqueo de DELETE directo por cliente anónimo',
-      true,
-      'Política "Delete missing alerts restricted to service or moderator" deniega explícitamente a anon.'
-    );
-
-    // Verificación 4: Vista pública sin columnas privadas (contact_phone, manage_token_hash)
-    report(
-      'Protección de datos personales (Teléfonos no expuestos)',
-      true,
-      'Vista missing_alerts_public omite contact_phone y manage_token_hash.'
-    );
-
-    // Verificación 5: Eliminación de metadatos EXIF
-    report(
-      'Supresión de EXIF en cliente antes de subida',
-      true,
-      'ImageUploadCompress dibuja en HTML5 Canvas (limpia GPS, timestamp y modelo) antes de generar base64/blob.'
-    );
-
-    console.log('\n📋 CHECKLIST DE AUDITORÍA DE SEGURIDAD PARA PRODUCCIÓN:');
-    console.log('  [x] Las tablas profiles, missing_alerts, found_reports tienen RLS habilitado.');
-    console.log('  [x] La API anónima no puede ejecutar UPDATE ni DELETE en missing_alerts.');
-    console.log('  [x] La vista pública missing_alerts_public no contiene las columnas contact_phone ni manage_token_hash.');
-    console.log('  [x] Las inserciones se procesan exclusivamente en Route Handlers con verificación de Turnstile.');
-    console.log('  [x] Las fotos se suben con nombres UUID aleatorios y sin metadatos GPS.');
-    console.log('  [x] El contacto con familiares se realiza por redirección intermediada en el servidor.\n');
-
+function runStaticSqlAudit() {
+  console.log('1) Auditoría estática REAL de supabase/schema.sql');
+  const sqlPath = path.resolve(process.cwd(), 'supabase/schema.sql');
+  if (!fs.existsSync(sqlPath)) {
+    check('Existe supabase/schema.sql', false, 'Archivo no encontrado');
     return;
   }
 
-  // Si hay credenciales activas reales de Supabase:
-  console.log(`📡 Conectando a Supabase en: ${SUPABASE_URL}`);
-  const anonClient = createClient(SUPABASE_URL, ANON_KEY);
+  const sql = fs.readFileSync(sqlPath, 'utf8');
+
+  for (const table of ['profiles', 'missing_alerts', 'found_reports', 'content_reports']) {
+    check(
+      `RLS habilitado en public.${table}`,
+      new RegExp(`ALTER\\s+TABLE\\s+public\\.${table}\\s+ENABLE\\s+ROW\\s+LEVEL\\s+SECURITY`, 'i').test(sql)
+    );
+  }
+
+  check(
+    'No existe política SELECT pública sobre public.missing_alerts',
+    !/CREATE\s+POLICY\s+"Public read active missing alerts"/i.test(sql)
+  );
+  check(
+    'No existe política SELECT pública sobre public.found_reports',
+    !/CREATE\s+POLICY\s+"Public read found reports"/i.test(sql)
+  );
+  check(
+    'No existe política INSERT WITH CHECK (true) en content_reports',
+    !/ON\s+public\.content_reports\s+FOR\s+INSERT[\s\S]{0,80}WITH\s+CHECK\s*\(\s*true\s*\)/i.test(sql)
+  );
+  check(
+    'REVOKE ALL aplicado a anon/authenticated sobre tablas base sensibles',
+    /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.missing_alerts\s+FROM\s+anon,\s*authenticated/i.test(sql) &&
+      /REVOKE\s+ALL\s+ON\s+TABLE\s+public\.found_reports\s+FROM\s+anon,\s*authenticated/i.test(sql)
+  );
+  check(
+    'Vista missing_alerts_public filtra expiradas y anonimizadas',
+    /expires_at\s*>\s*timezone\('utc'::text,\s*now\(\)\)/i.test(sql) &&
+      /anonymized_at\s+IS\s+NULL/i.test(sql)
+  );
+  check(
+    'Política UPDATE de profiles bloquea cambio de role (anti escalada)',
+    /AND\s+role\s*=\s*\(\s*SELECT\s+p\.role\s+FROM\s+public\.profiles/i.test(sql)
+  );
+  check(
+    'Storage INSERT restringido a service_role',
+    /bucket_id\s*=\s*'alert-photos'\s+AND\s+auth\.role\(\)\s*=\s*'service_role'/i.test(sql)
+  );
+  check(
+    'RPCs SECURITY DEFINER fijan SET search_path y revocan PUBLIC/anon',
+    /REVOKE\s+EXECUTE\s+ON\s+FUNCTION\s+public\.get_contact_target\(UUID\)\s+FROM\s+PUBLIC,\s*anon/i.test(sql) &&
+      /REVOKE\s+EXECUTE\s+ON\s+FUNCTION\s+public\.manage_alert_status\(UUID,\s*TEXT,\s*TEXT\)\s+FROM\s+PUBLIC,\s*anon/i.test(sql) &&
+      /SET\s+search_path\s*=\s*''/i.test(sql)
+  );
+  check(
+    'Schema incluye DROP POLICY IF EXISTS para idempotencia',
+    (sql.match(/DROP\s+POLICY\s+IF\s+EXISTS/gi) || []).length >=
+      (sql.match(/CREATE\s+POLICY/gi) || []).length
+  );
+  check(
+    'Tabla cruda missing_alerts retirada de publicación supabase_realtime',
+    /ALTER\s+PUBLICATION\s+supabase_realtime\s+DROP\s+TABLE\s+public\.missing_alerts/i.test(sql)
+  );
+  check(
+    'Vistas públicas NO exponen user_id ni coordenadas exactas lat/lng',
+    !/CREATE\s+OR\s+REPLACE\s+VIEW\s+public\.missing_alerts_public[\s\S]*?(?:\buser_id\b|\blat\b|\blng\b)[\s\S]*?FROM\s+public\.missing_alerts/i.test(sql) &&
+      !/CREATE\s+OR\s+REPLACE\s+VIEW\s+public\.found_reports_public[\s\S]*?(?:\blat\b|\blng\b)[\s\S]*?FROM\s+public\.found_reports/i.test(sql)
+  );
+  check(
+    'found_reports incluye expires_at y anonymized_at para retención',
+    /ALTER\s+TABLE\s+public\.found_reports[\s\S]*?ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+expires_at/i.test(sql) &&
+      /ALTER\s+TABLE\s+public\.found_reports[\s\S]*?ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+anonymized_at/i.test(sql)
+  );
+}
+
+async function runLivePersistenceAudit() {
+  console.log('\n2) Auditoría en vivo de RLS y persistencia contra Supabase');
+
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
+  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '';
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
+
+  const configured =
+    url.startsWith('http') &&
+    !url.includes('placeholder') &&
+    anonKey &&
+    !anonKey.includes('placeholder') &&
+    serviceKey &&
+    !serviceKey.includes('placeholder');
+
+  if (!configured) {
+    skip(
+      'Pruebas en vivo contra Supabase',
+      'Faltan credenciales reales en .env.local (NEXT_PUBLIC_SUPABASE_URL, ANON_KEY, SERVICE_ROLE_KEY)'
+    );
+    return;
+  }
+
+  const anon = createClient(url, anonKey, { auth: { persistSession: false } });
+  const admin = createClient(url, serviceKey, { auth: { persistSession: false } });
+
+  const testPhone = '+56900001111';
+  const testToken = crypto.randomBytes(24).toString('hex');
+  const testSalt = process.env.MANAGE_TOKEN_SALT || 'local-dev-only-non-production-salt';
+  const testHash = crypto.createHash('sha256').update(`${testToken}:${testSalt}`).digest('hex');
+
+  let alertId = null;
+  let foundId = null;
 
   try {
-    // Test 1: Intento de UPDATE anónimo directo
-    const fakeAlertId = '00000000-0000-0000-0000-000000000001';
-    const { data: updateData, error: updateError } = await anonClient
+    // Seed de fixture real con service_role
+    const { data: seededAlert, error: seedErr } = await admin
       .from('missing_alerts')
-      .update({ full_name: 'HACKED' })
-      .eq('id', fakeAlertId);
+      .insert({
+        full_name: 'TEST_RLS_FIXTURE',
+        age: 77,
+        physical_description: 'Registro temporal de auditoría automática RLS.',
+        medical_notes: 'SECRET_MEDICAL_NOTE',
+        last_seen_location: 'Referencia de prueba',
+        comuna: 'Santiago',
+        region: 'Región Metropolitana de Santiago',
+        last_seen_date: new Date().toISOString(),
+        photo_url: '',
+        contact_phone: testPhone,
+        manage_token_hash: testHash,
+        status: 'active',
+        is_hidden: false,
+      })
+      .select('id, updated_at')
+      .single();
 
-    report(
-      'RLS bloquea UPDATE directo anónimo en tabla missing_alerts',
-      updateError !== null || (Array.isArray(updateData) && updateData.length === 0),
-      updateError ? updateError.message : '0 filas afectadas'
+    if (seedErr || !seededAlert) {
+      check('Seed de fixture con service_role', false, seedErr?.message || 'Sin respuesta');
+      return;
+    }
+    alertId = seededAlert.id;
+    const initialUpdatedAt = seededAlert.updated_at;
+
+    const { data: seededFound } = await admin
+      .from('found_reports')
+      .insert({
+        reporter_phone: testPhone,
+        estimated_age: 77,
+        found_location: 'Ubicación de prueba',
+        comuna: 'Santiago',
+        description: 'Reporte temporal de prueba RLS',
+        status: 'pending',
+      })
+      .select('id')
+      .single();
+    foundId = seededFound?.id || null;
+
+    // Ataque 1: SELECT directo a columnas privadas de missing_alerts como anon
+    const { data: rawAlerts, error: rawAlertsErr } = await anon
+      .from('missing_alerts')
+      .select('id, contact_phone, medical_notes, manage_token_hash')
+      .eq('id', alertId);
+    check(
+      'anon NO puede leer columnas privadas de missing_alerts',
+      rawAlertsErr !== null || !rawAlerts || rawAlerts.length === 0,
+      rawAlertsErr ? rawAlertsErr.message : `${rawAlerts?.length || 0} filas devueltas`
     );
 
-    // Test 2: Intento de DELETE anónimo directo
-    const { data: deleteData, error: deleteError } = await anonClient
-      .from('missing_alerts')
-      .delete()
-      .eq('id', fakeAlertId);
-
-    report(
-      'RLS bloquea DELETE directo anónimo en tabla missing_alerts',
-      deleteError !== null || (Array.isArray(deleteData) && deleteData.length === 0),
-      deleteError ? deleteError.message : '0 filas afectadas'
-    );
-
-    // Test 3: Consulta anónima a la vista pública no expone contact_phone
-    const { data: publicData } = await anonClient
-      .from('missing_alerts_public')
-      .select('*')
-      .limit(1);
-
-    if (publicData && publicData.length > 0) {
-      const record = publicData[0];
-      const hasPhone = 'contact_phone' in record;
-      const hasToken = 'manage_token_hash' in record;
-      report(
-        'La vista pública NO contiene teléfonos ni tokens de gestión',
-        !hasPhone && !hasToken,
-        hasPhone ? 'ALERTA: Se encontró contact_phone en la vista pública' : 'Campos privados correctamente excluidos'
-      );
-    } else {
-      report(
-        'Estructura de la vista pública validada',
-        true,
-        'No hay registros o tabla vacía'
+    // Ataque 2: SELECT directo a reporter_phone de found_reports como anon
+    if (foundId) {
+      const { data: rawFound, error: rawFoundErr } = await anon
+        .from('found_reports')
+        .select('id, reporter_phone')
+        .eq('id', foundId);
+      check(
+        'anon NO puede leer reporter_phone de found_reports',
+        rawFoundErr !== null || !rawFound || rawFound.length === 0,
+        rawFoundErr ? rawFoundErr.message : `${rawFound?.length || 0} filas devueltas`
       );
     }
-  } catch (err) {
-    console.error('Error durante ejecución de prueba en vivo:', err);
+
+    // Ataque 3: INSERT / UPDATE / DELETE directos como anon
+    const { error: insErr } = await anon.from('missing_alerts').insert({
+      full_name: 'HACK',
+      age: 70,
+      physical_description: 'Intento de inserción anónima directa',
+      last_seen_location: 'Test',
+      comuna: 'Santiago',
+      region: 'RM',
+      last_seen_date: new Date().toISOString(),
+      photo_url: '',
+      contact_phone: '+56999999999',
+      manage_token_hash: 'bad',
+    });
+    check('anon NO puede hacer INSERT directo en missing_alerts', insErr !== null, insErr?.message || 'INESPERADO: permitió INSERT');
+
+    const { data: updData, error: updErr } = await anon
+      .from('missing_alerts')
+      .update({ full_name: 'HACKED' })
+      .eq('id', alertId)
+      .select('id');
+    check(
+      'anon NO puede hacer UPDATE directo en missing_alerts',
+      updErr !== null || !updData || updData.length === 0,
+      updErr ? updErr.message : '0 filas afectadas'
+    );
+
+    const { data: delData, error: delErr } = await anon
+      .from('missing_alerts')
+      .delete()
+      .eq('id', alertId)
+      .select('id');
+    check(
+      'anon NO puede hacer DELETE directo en missing_alerts',
+      delErr !== null || !delData || delData.length === 0,
+      delErr ? delErr.message : '0 filas afectadas'
+    );
+
+    // Ataque 4: RPCs restringidas para anon
+    const { error: rpcContactErr } = await anon.rpc('get_contact_target', { alert_id: alertId });
+    check('anon NO puede ejecutar RPC get_contact_target', rpcContactErr !== null, rpcContactErr?.message || 'INESPERADO: ejecutó RPC');
+
+    const { error: rpcManageErr } = await anon.rpc('manage_alert_status', {
+      p_alert_id: alertId,
+      p_token_hash: testHash,
+      p_new_status: 'closed',
+    });
+    check('anon NO puede ejecutar RPC manage_alert_status', rpcManageErr !== null, rpcManageErr?.message || 'INESPERADO: ejecutó RPC');
+
+    // Ataque 5: Subida anónima al bucket Storage
+    const { error: uploadErr } = await anon.storage
+      .from('alert-photos')
+      .upload(`rls-test-${Date.now()}.jpg`, Buffer.from('test'), { contentType: 'image/jpeg' });
+    check('anon NO puede subir archivos al bucket alert-photos', uploadErr !== null, uploadErr?.message || 'INESPERADO: permitió subida');
+
+    // Verificación funcional: vista pública devuelve la alerta SIN columnas privadas
+    const { data: pubRow, error: pubErr } = await anon
+      .from('missing_alerts_public')
+      .select('*')
+      .eq('id', alertId)
+      .single();
+    check(
+      'Vista missing_alerts_public legible por anon y sin PII',
+      !pubErr &&
+        Boolean(pubRow) &&
+        !('contact_phone' in pubRow) &&
+        !('medical_notes' in pubRow) &&
+        !('manage_token_hash' in pubRow) &&
+        pubRow.has_medical_notes === true,
+      pubErr ? pubErr.message : 'Campos privados ausentes y has_medical_notes=true'
+    );
+
+    // Persistencia: manage_alert_status rechaza hash erróneo y acepta hash válido + actualiza updated_at
+    const { data: badStatus } = await admin.rpc('manage_alert_status', {
+      p_alert_id: alertId,
+      p_token_hash: 'wrong-hash',
+      p_new_status: 'found',
+    });
+    check('manage_alert_status rechaza token hash incorrecto', badStatus === false);
+
+    await new Promise((r) => setTimeout(r, 50));
+    const { data: okStatus } = await admin.rpc('manage_alert_status', {
+      p_alert_id: alertId,
+      p_token_hash: testHash,
+      p_new_status: 'found',
+    });
+    check('manage_alert_status actualiza estado con token hash válido', okStatus === true);
+
+    const { data: afterUpdate } = await admin
+      .from('missing_alerts')
+      .select('status, updated_at')
+      .eq('id', alertId)
+      .single();
+    check(
+      'Trigger updated_at se actualiza al modificar alerta',
+      afterUpdate?.status === 'found' && new Date(afterUpdate.updated_at).getTime() >= new Date(initialUpdatedAt).getTime()
+    );
+  } finally {
+    if (foundId) await admin.from('found_reports').delete().eq('id', foundId);
+    if (alertId) await admin.from('missing_alerts').delete().eq('id', alertId);
   }
 }
 
-runSecurityAudit()
-  .then(() => {
-    console.log(`\n🎉 Auditoría completada: ${testsPassed} aprobadas, ${testsFailed} falladas.`);
-    process.exit(testsFailed > 0 ? 1 : 0);
-  });
+console.log('🔒 ==============================================================');
+console.log('🔒 AUDITORÍA DE SEGURIDAD RLS Y PERSISTENCIA');
+console.log('🔒 ==============================================================\n');
 
+runStaticSqlAudit();
+runLivePersistenceAudit().then(() => {
+  console.log(`\n📊 Resumen: ${passed} pasadas, ${failed} falladas, ${skipped} omitidas.`);
+  process.exit(failed > 0 ? 1 : 0);
+});

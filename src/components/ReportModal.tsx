@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { Flag, X, CheckCircle, AlertCircle, RefreshCw } from 'lucide-react';
+import TurnstileWidget from './TurnstileWidget';
 
 interface ReportModalProps {
   isOpen: boolean;
@@ -20,6 +21,7 @@ export default function ReportModal({
 }: ReportModalProps) {
   const [reason, setReason] = useState('Información falsa o engañosa');
   const [details, setDetails] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -28,8 +30,14 @@ export default function ReportModal({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setIsSubmitting(true);
     setError(null);
+
+    if (!turnstileToken) {
+      setError('Por favor completa la verificación de seguridad.');
+      return;
+    }
+
+    setIsSubmitting(true);
 
     try {
       const res = await fetch('/api/reports', {
@@ -40,6 +48,7 @@ export default function ReportModal({
           targetId,
           reason,
           details,
+          turnstileToken,
         }),
       });
 
@@ -52,9 +61,10 @@ export default function ReportModal({
       setTimeout(() => {
         onClose();
         setSuccess(false);
+        setDetails('');
       }, 2000);
-    } catch (err: any) {
-      setError(err.message || 'Error de conexión');
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Error de conexión');
     } finally {
       setIsSubmitting(false);
     }
@@ -67,7 +77,7 @@ export default function ReportModal({
       aria-labelledby="report-modal-title"
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-sm"
     >
-      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 border border-slate-200">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 border border-slate-200 max-h-[90vh] overflow-y-auto">
         <div className="flex items-center justify-between pb-3 border-b border-slate-200">
           <div className="flex items-center gap-2 text-red-600 font-bold text-lg" id="report-modal-title">
             <Flag className="w-5 h-5" />
@@ -76,7 +86,7 @@ export default function ReportModal({
           <button
             type="button"
             onClick={onClose}
-            className="p-2 text-slate-500 hover:text-slate-800 rounded-lg min-h-[44px] min-w-[44px] flex items-center justify-center"
+            className="p-2 text-slate-500 hover:text-slate-800 rounded-lg min-h-[48px] min-w-[48px] flex items-center justify-center"
             aria-label="Cerrar modal"
           >
             <X className="w-6 h-6" />
@@ -100,10 +110,11 @@ export default function ReportModal({
             )}
 
             <div>
-              <label className="block text-sm font-bold text-slate-800 mb-1">
+              <label htmlFor="report-reason" className="block text-sm font-bold text-slate-800 mb-1">
                 Motivo del reporte
               </label>
               <select
+                id="report-reason"
                 value={reason}
                 onChange={(e) => setReason(e.target.value)}
                 className="w-full p-3 border-2 border-slate-300 rounded-xl text-base bg-white focus:ring-2 focus:ring-red-500 min-h-[48px]"
@@ -117,10 +128,11 @@ export default function ReportModal({
             </div>
 
             <div>
-              <label className="block text-sm font-bold text-slate-800 mb-1">
+              <label htmlFor="report-details" className="block text-sm font-bold text-slate-800 mb-1">
                 Detalles adicionales (opcional)
               </label>
               <textarea
+                id="report-details"
                 value={details}
                 onChange={(e) => setDetails(e.target.value)}
                 rows={3}
@@ -128,6 +140,11 @@ export default function ReportModal({
                 className="w-full p-3 border-2 border-slate-300 rounded-xl text-base focus:ring-2 focus:ring-red-500"
               />
             </div>
+
+            <TurnstileWidget
+              onVerify={(token) => setTurnstileToken(token)}
+              onError={() => setError('No se pudo validar la verificación de seguridad.')}
+            />
 
             {error && (
               <div className="flex items-center gap-2 p-3 bg-red-50 text-red-700 rounded-xl text-sm border border-red-200">
@@ -147,7 +164,7 @@ export default function ReportModal({
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="flex-1 py-3 px-4 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 min-h-[48px] shadow-sm"
+                className="flex-1 py-3 px-4 bg-red-600 hover:bg-red-700 text-white rounded-xl font-bold flex items-center justify-center gap-2 min-h-[48px] shadow-sm disabled:opacity-50"
               >
                 {isSubmitting ? <RefreshCw className="w-5 h-5 animate-spin" /> : 'Enviar Reporte'}
               </button>
@@ -158,4 +175,3 @@ export default function ReportModal({
     </div>
   );
 }
-

@@ -34,8 +34,9 @@ export default function AlertarPage() {
   const [lastSeenLocation, setLastSeenLocation] = useState('');
   const [lastSeenDate, setLastSeenDate] = useState(() => {
     const now = new Date();
-    // Formato datetime-local: YYYY-MM-DDTHH:mm
-    return now.toISOString().slice(0, 16);
+    // Formato datetime-local en hora local (Chile UTC-3/-4), no UTC
+    const offsetMs = now.getTimezoneOffset() * 60_000;
+    return new Date(now.getTime() - offsetMs).toISOString().slice(0, 16);
   });
   const [contactPhone, setContactPhone] = useState('');
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
@@ -138,8 +139,8 @@ export default function AlertarPage() {
           console.warn('No se pudo guardar token en localStorage:', storageErr);
         }
 
-        // Redirigir a la página de la alerta con el token en la URL
-        router.push(`/alerta/${result.alertId}?token=${result.manageToken}`);
+        // Redirigir usando fragmento (#token=...) para no enviar el secreto en logs/Referer HTTP
+        router.push(`/alerta/${result.alertId}#token=${encodeURIComponent(result.manageToken)}`);
       } else {
         router.push('/');
       }

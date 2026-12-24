@@ -9,8 +9,9 @@ export const createContentReportSchema = z.object({
     .min(3, 'Indica el motivo')
     .max(100),
   details: z.string().trim().max(500).optional().nullable(),
-  turnstileToken: z.string().optional(),
+  turnstileToken: z
+    .string({ required_error: 'Por favor completa la verificación de seguridad' })
+    .min(1, 'Token de seguridad requerido'),
 });
 
 export type CreateContentReportInput = z.infer<typeof createContentReportSchema>;
-

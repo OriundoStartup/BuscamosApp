@@ -1,17 +1,33 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAdminClient } from '@/lib/supabase/admin';
+import { broadcastAlertsUpdate, getAdminClient } from '@/lib/supabase/admin';
 import { updateAlertStatusSchema } from '@/lib/validations/alert';
-import { hashManageToken } from '@/lib/utils/security';
+import {
+  checkRateLimit,
+  getClientIp,
+  verifyManageToken,
+} from '@/lib/utils/security';
+import { isAdminSupabaseConfigured } from '@/lib/config/site';
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function GET(
-  request: NextRequest,
+  _request: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
     const alertId = params.id;
-    const admin = getAdminClient();
+    if (!UUID_REGEX.test(alertId)) {
+      return NextResponse.json({ error: 'ID de alerta inválido' }, { status: 400 });
+    }
 
-    // Consulta la vista pública sanitizada
+    if (!isAdminSupabaseConfigured()) {
+      return NextResponse.json(
+        { error: 'Base de datos no configurada' },
+        { status: 503 }
+      );
+    }
+
+    const admin = getAdminClient();
     const { data, error } = await admin
       .from('missing_alerts_public')
       .select('*')
@@ -27,7 +43,7 @@ export async function GET(
 
     return NextResponse.json({ alert: data });
   } catch (err) {
-    console.error('Error en GET /api/alerts/[id]:', err);
+    console.error('Error en GET /api/alerts/[id]:', err instanceof Error ? err.message : 'unknown');
     return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
   }
 }
@@ -37,6 +53,15 @@ export async function PATCH(
   { params }: { params: { id: string } }
 ) {
   try {
+    const ip = getClientIp(request.headers);
+    const rateLimit = checkRateLimit(`patch_alert_${ip}`, 10, 300);
+    if (!rateLimit.success) {
+      return NextResponse.json(
+        { error: 'Demasiados intentos. Por favor espera unos minutos.' },
+        { status: 429 }
+      );
+    }
+
     const alertId = params.id;
     const body = await request.json();
 
@@ -52,38 +77,69 @@ export async function PATCH(
       );
     }
 
-    const { token, status } = parseResult.data;
-    const computedHash = hashManageToken(token);
+    if (!isAdminSupabaseConfigured()) {
+      return NextResponse.json(
+        { error: 'Base de datos no configurada' },
+        { status: 503 }
+      );
+    }
 
+    const { token, status } = parseResult.data;
     const admin = getAdminClient();
 
-    // Actualiza solo si el hash coincide exactamente
-    const { data, error } = await admin
+    const { data: existing, error: fetchError } = await admin
+      .from('missing_alerts')
+      .select('id, status, manage_token_hash, anonymized_at')
+      .eq('id', alertId)
+      .single();
+
+    if (fetchError || !existing || existing.anonymized_at) {
+      return NextResponse.json(
+        { error: 'Alerta no encontrada' },
+        { status: 404 }
+      );
+    }
+
+    if (!verifyManageToken(token, existing.manage_token_hash)) {
+      return NextResponse.json(
+        { error: 'Token de gestión no válido' },
+        { status: 403 }
+      );
+    }
+
+    if (existing.status === 'closed') {
+      return NextResponse.json(
+        { error: 'Esta alerta ya está cerrada' },
+        { status: 409 }
+      );
+    }
+
+    const { data: updated, error: updateError } = await admin
       .from('missing_alerts')
       .update({
         status,
         updated_at: new Date().toISOString(),
       })
       .eq('id', alertId)
-      .eq('manage_token_hash', computedHash)
       .select('id, status')
       .single();
 
-    if (error || !data) {
+    if (updateError || !updated) {
       return NextResponse.json(
-        { error: 'Token de gestión no válido o alerta no encontrada' },
-        { status: 403 }
+        { error: 'No se pudo actualizar el estado de la alerta' },
+        { status: 500 }
       );
     }
 
+    await broadcastAlertsUpdate('alert_updated');
+
     return NextResponse.json({
       success: true,
-      status: data.status,
+      status: updated.status,
       message: status === 'found' ? '¡Marcado como encontrado exitosamente!' : 'Alerta cerrada.',
     });
   } catch (err) {
-    console.error('Error en PATCH /api/alerts/[id]:', err);
+    console.error('Error en PATCH /api/alerts/[id]:', err instanceof Error ? err.message : 'unknown');
     return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
   }
 }
-

@@ -2,10 +2,12 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { MapPin, Clock, Share2, MessageCircle, AlertCircle, ShieldAlert } from 'lucide-react';
 import { MissingAlertPublic } from '@/lib/types/database';
 import { timeAgo } from '@/lib/utils/date';
 import ReportModal from './ReportModal';
+import ContactModal from './ContactModal';
 
 interface AlertCardProps {
   alert: MissingAlertPublic;
@@ -13,9 +15,10 @@ interface AlertCardProps {
 
 export default function AlertCard({ alert }: AlertCardProps) {
   const [isReportOpen, setIsReportOpen] = useState(false);
-  const [isContacting, setIsContacting] = useState(false);
+  const [isContactOpen, setIsContactOpen] = useState(false);
 
-  // Compartir mediante Web Share API o WhatsApp
+  const photoSrc = alert.photo_url || '/placeholder-avatar.svg';
+
   const handleShare = async () => {
     const siteUrl = window.location.origin;
     const alertUrl = `${siteUrl}/alerta/${alert.id}`;
@@ -28,34 +31,19 @@ export default function AlertCard({ alert }: AlertCardProps) {
           text: shareText,
           url: alertUrl,
         });
-      } catch (err) {
+      } catch {
         // Usuario canceló compartir
       }
     } else {
-      // Fallback a enlace de WhatsApp
       const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(
         `${shareText} ${alertUrl}`
       )}`;
-      window.open(whatsappUrl, '_blank');
+      window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
     }
   };
 
-  // Contactar de forma intermediada (sin exponer el teléfono a scraping)
-  const handleContact = async () => {
-    setIsContacting(true);
-    try {
-      const res = await fetch(`/api/alerts/${alert.id}/contact`);
-      const data = await res.json();
-      if (res.ok && data.whatsappUrl) {
-        window.open(data.whatsappUrl, '_blank');
-      } else {
-        window.alert(data.error || 'No se pudo generar el enlace de contacto');
-      }
-    } catch {
-      window.alert('Error de conexión al obtener el contacto');
-    } finally {
-      setIsContacting(false);
-    }
+  const handleContact = () => {
+    setIsContactOpen(true);
   };
 
   return (
@@ -63,14 +51,14 @@ export default function AlertCard({ alert }: AlertCardProps) {
       aria-labelledby={`alert-title-${alert.id}`}
       className="bg-white rounded-2xl shadow-md border-2 border-slate-200 overflow-hidden flex flex-col hover:border-slate-400 transition-all"
     >
-      {/* Cabecera con Foto y Badge */}
       <div className="relative w-full h-56 sm:h-64 bg-slate-200 overflow-hidden">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={alert.photo_url || '/placeholder-avatar.png'}
+        <Image
+          src={photoSrc}
           alt={`Fotografía de ${alert.full_name}`}
-          className="w-full h-full object-cover"
-          loading="lazy"
+          fill
+          sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
+          className="object-cover"
+          unoptimized={photoSrc.startsWith('/')}
         />
 
         <div className="absolute top-3 left-3 bg-red-600 text-white font-black text-xs sm:text-sm px-3 py-1.5 rounded-full shadow-md tracking-wider uppercase flex items-center gap-1.5">
@@ -84,7 +72,6 @@ export default function AlertCard({ alert }: AlertCardProps) {
         </div>
       </div>
 
-      {/* Contenido Principal */}
       <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between space-y-3">
         <div>
           <div className="flex items-start justify-between gap-2">
@@ -108,7 +95,6 @@ export default function AlertCard({ alert }: AlertCardProps) {
             </div>
           </div>
 
-          {/* Ubicación (Comuna + Referencia) */}
           <div className="mt-3 flex items-center gap-1.5 text-sm font-semibold text-slate-800">
             <MapPin className="w-4 h-4 text-red-600 flex-shrink-0" />
             <span>
@@ -119,7 +105,6 @@ export default function AlertCard({ alert }: AlertCardProps) {
             Último lugar visto: {alert.last_seen_location}
           </p>
 
-          {/* Descripción física */}
           <p className="mt-2 text-sm text-slate-700 line-clamp-2 leading-relaxed">
             {alert.physical_description}
           </p>
@@ -132,17 +117,15 @@ export default function AlertCard({ alert }: AlertCardProps) {
           )}
         </div>
 
-        {/* Acciones Rápidas */}
         <div className="pt-3 border-t border-slate-100 space-y-2">
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
               onClick={handleContact}
-              disabled={isContacting}
               className="flex items-center justify-center gap-1.5 py-3 px-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl shadow-sm text-sm min-h-[48px] transition-colors focus:ring-4 focus:ring-emerald-300"
             >
               <MessageCircle className="w-4 h-4" />
-              <span>{isContacting ? 'Abriendo...' : 'Lo he visto'}</span>
+              <span>Lo he visto</span>
             </button>
 
             <button
@@ -158,7 +141,7 @@ export default function AlertCard({ alert }: AlertCardProps) {
           <div className="flex items-center justify-between pt-1 text-xs">
             <Link
               href={`/alerta/${alert.id}`}
-              className="font-bold text-blue-700 hover:underline p-1 min-h-[44px] flex items-center"
+              className="font-bold text-blue-700 hover:underline p-1 min-h-[48px] flex items-center"
             >
               Ver ficha completa →
             </Link>
@@ -166,7 +149,7 @@ export default function AlertCard({ alert }: AlertCardProps) {
             <button
               type="button"
               onClick={() => setIsReportOpen(true)}
-              className="text-slate-500 hover:text-red-600 p-1 min-h-[44px] flex items-center gap-1"
+              className="text-slate-600 hover:text-red-600 p-1 min-h-[48px] flex items-center gap-1"
             >
               <ShieldAlert className="w-3.5 h-3.5" />
               <span>Reportar</span>
@@ -174,6 +157,13 @@ export default function AlertCard({ alert }: AlertCardProps) {
           </div>
         </div>
       </div>
+
+      <ContactModal
+        isOpen={isContactOpen}
+        onClose={() => setIsContactOpen(false)}
+        alertId={alert.id}
+        targetName={alert.full_name}
+      />
 
       <ReportModal
         isOpen={isReportOpen}

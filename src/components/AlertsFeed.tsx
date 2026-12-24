@@ -1,72 +1,12 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
+import { isPublicSupabaseConfigured } from '@/lib/config/site';
 import { MissingAlertPublic } from '@/lib/types/database';
 import { ALL_COMUNAS } from '@/lib/utils/chilean-data';
 import AlertCard from './AlertCard';
 import { Search, Filter, RefreshCw, AlertCircle, Inbox } from 'lucide-react';
-
-// Alertas iniciales de demostración para visualización inmediata si la base de datos está vacía
-const DEMO_ALERTS: MissingAlertPublic[] = [
-  {
-    id: 'd1a2b3c4-0001-4000-8000-111122223333',
-    full_name: 'Don Manuel González Soto',
-    nickname: 'Lolo',
-    age: 78,
-    gender: 'Masculino',
-    physical_description: 'Estatura media (1.68m), pelo canoso, usa boina azul marina, chaqueta gris y pantalón de cotelé café. Puede responder desorientado.',
-    last_seen_location: 'Cerca de estación Metro Los Leones',
-    comuna: 'Providencia',
-    region: 'Región Metropolitana de Santiago',
-    last_seen_date: new Date(Date.now() - 3600 * 4000).toISOString(),
-    photo_url: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=600&q=80',
-    status: 'active',
-    is_hidden: false,
-    expires_at: new Date(Date.now() + 86400 * 30000).toISOString(),
-    created_at: new Date(Date.now() - 3600 * 4000).toISOString(),
-    updated_at: new Date(Date.now() - 3600 * 4000).toISOString(),
-    has_medical_notes: true,
-  },
-  {
-    id: 'd1a2b3c4-0002-4000-8000-444455556666',
-    full_name: 'Señora Rosa Ester Morales',
-    nickname: 'Rosita',
-    age: 82,
-    gender: 'Femenino',
-    physical_description: 'Usa lentes de marco grueso rojo, chaleco tejido lila y cartera negra pequeña. Requiere medicación diaria.',
-    last_seen_location: 'Plaza de Maipú, cerca del templo votivo',
-    comuna: 'Maipú',
-    region: 'Región Metropolitana de Santiago',
-    last_seen_date: new Date(Date.now() - 3600 * 8000).toISOString(),
-    photo_url: 'https://images.unsplash.com/photo-1581579438747-1dc8d17bbce4?auto=format&fit=crop&w=600&q=80',
-    status: 'active',
-    is_hidden: false,
-    expires_at: new Date(Date.now() + 86400 * 30000).toISOString(),
-    created_at: new Date(Date.now() - 3600 * 8000).toISOString(),
-    updated_at: new Date(Date.now() - 3600 * 8000).toISOString(),
-    has_medical_notes: true,
-  },
-  {
-    id: 'd1a2b3c4-0003-4000-8000-777788889999',
-    full_name: 'Héctor Tapia Valenzuela',
-    nickname: 'Tito',
-    age: 74,
-    gender: 'Masculino',
-    physical_description: 'Camina despacio con bastón de madera, parka azul oscuro y zapatillas negras.',
-    last_seen_location: 'Sector Caleta Portales',
-    comuna: 'Valparaíso',
-    region: 'Región de Valparaíso',
-    last_seen_date: new Date(Date.now() - 3600 * 12000).toISOString(),
-    photo_url: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=600&q=80',
-    status: 'active',
-    is_hidden: false,
-    expires_at: new Date(Date.now() + 86400 * 30000).toISOString(),
-    created_at: new Date(Date.now() - 3600 * 12000).toISOString(),
-    updated_at: new Date(Date.now() - 3600 * 12000).toISOString(),
-    has_medical_notes: false,
-  },
-];
 
 export default function AlertsFeed() {
   const [alerts, setAlerts] = useState<MissingAlertPublic[]>([]);
@@ -75,58 +15,51 @@ export default function AlertsFeed() {
   const [selectedComuna, setSelectedComuna] = useState<string>('todas');
   const [searchTerm, setSearchTerm] = useState<string>('');
 
-  const fetchAlerts = async () => {
+  const fetchAlerts = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const supabase = createClient();
-      const { data, error: sbError } = await supabase
-        .from('missing_alerts_public')
-        .select('*')
-        .eq('status', 'active')
-        .order('created_at', { ascending: false });
+      const res = await fetch('/api/alerts', { cache: 'no-store' });
+      const payload = await res.json();
 
-      if (sbError || !data || data.length === 0) {
-        // Si hay error de conexión o base vacía, mostramos demo alerts
-        setAlerts(DEMO_ALERTS);
-      } else {
-        setAlerts(data as MissingAlertPublic[]);
+      if (!res.ok) {
+        setAlerts([]);
+        setError(payload.error || 'No se pudieron cargar las alertas activas.');
+        return;
       }
+
+      setAlerts((payload.alerts || []) as MissingAlertPublic[]);
     } catch {
-      // Fallback a demo alerts en caso de fallo de red
-      setAlerts(DEMO_ALERTS);
+      setAlerts([]);
+      setError('No hay conexión con el servidor en este momento. Reintenta en unos segundos.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     fetchAlerts();
 
-    // Supabase Realtime Subscription
+    if (!isPublicSupabaseConfigured()) return;
+
+    // Suscripción a canal Broadcast (sin exponer columnas privadas de postgres_changes)
     try {
       const supabase = createClient();
       const channel = supabase
-        .channel('public:missing_alerts')
-        .on(
-          'postgres_changes',
-          { event: '*', schema: 'public', table: 'missing_alerts' },
-          () => {
-            // Re-sincronizar cuando hay un nuevo insert o update
-            fetchAlerts();
-          }
-        )
+        .channel('alerts_updates')
+        .on('broadcast', { event: 'alert_created' }, () => fetchAlerts())
+        .on('broadcast', { event: 'alert_updated' }, () => fetchAlerts())
+        .on('broadcast', { event: 'alert_hidden' }, () => fetchAlerts())
         .subscribe();
 
       return () => {
         supabase.removeChannel(channel);
       };
     } catch (e) {
-      console.warn('Realtime no disponible en entorno offline:', e);
+      console.warn('Realtime no disponible:', e instanceof Error ? e.message : 'unknown');
     }
-  }, []);
+  }, [fetchAlerts]);
 
-  // Filtrado reactivo en el cliente
   const filteredAlerts = useMemo(() => {
     return alerts.filter((item) => {
       if (item.status !== 'active' || item.is_hidden) return false;
@@ -167,16 +100,14 @@ export default function AlertsFeed() {
           onClick={fetchAlerts}
           disabled={loading}
           aria-label="Actualizar lista de alertas"
-          className="flex items-center gap-1.5 px-3 py-2 text-sm font-bold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 min-h-[44px] shadow-sm"
+          className="flex items-center gap-1.5 px-3 py-2 text-sm font-bold text-slate-700 bg-white border border-slate-300 rounded-xl hover:bg-slate-50 min-h-[48px] shadow-sm"
         >
           <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
           <span>Actualizar</span>
         </button>
       </div>
 
-      {/* Barra de Filtros y Búsqueda */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-100 p-3 rounded-2xl border border-slate-200">
-        {/* Buscador de texto */}
         <div className="relative">
           <label htmlFor="search-input" className="sr-only">
             Buscar por nombre, apodo o sector
@@ -192,7 +123,6 @@ export default function AlertsFeed() {
           />
         </div>
 
-        {/* Selector de Comuna */}
         <div className="relative">
           <label htmlFor="comuna-select" className="sr-only">
             Filtrar por comuna
@@ -204,7 +134,7 @@ export default function AlertsFeed() {
             onChange={(e) => setSelectedComuna(e.target.value)}
             className="w-full pl-10 pr-8 py-2.5 bg-white border border-slate-300 rounded-xl text-base font-semibold focus:ring-2 focus:ring-red-500 min-h-[48px]"
           >
-            <option value="todas">📍 Todas las comunas de Chile</option>
+            <option value="todas">Todas las comunas de Chile</option>
             {ALL_COMUNAS.map((c) => (
               <option key={c} value={c}>
                 {c}
@@ -214,7 +144,6 @@ export default function AlertsFeed() {
         </div>
       </div>
 
-      {/* Estados de Carga (Skeleton) */}
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {[1, 2, 3].map((n) => (
@@ -230,7 +159,6 @@ export default function AlertsFeed() {
           ))}
         </div>
       ) : error ? (
-        /* Estado de Error */
         <div className="p-8 text-center bg-red-50 rounded-2xl border-2 border-red-200 space-y-3">
           <AlertCircle className="w-12 h-12 text-red-600 mx-auto" />
           <h3 className="text-lg font-bold text-red-900">No se pudieron cargar las alertas</h3>
@@ -244,11 +172,10 @@ export default function AlertsFeed() {
           </button>
         </div>
       ) : filteredAlerts.length === 0 ? (
-        /* Estado Vacío */
         <div className="p-10 text-center bg-white rounded-2xl border-2 border-dashed border-slate-300 space-y-3">
           <Inbox className="w-12 h-12 text-slate-400 mx-auto" />
           <h3 className="text-lg font-bold text-slate-800">
-            No se encontraron alertas activas
+            No hay alertas activas publicadas
           </h3>
           <p className="text-sm text-slate-600 max-w-md mx-auto">
             {selectedComuna !== 'todas'
@@ -257,7 +184,6 @@ export default function AlertsFeed() {
           </p>
         </div>
       ) : (
-        /* Cuadrícula de Alertas */
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredAlerts.map((alert) => (
             <AlertCard key={alert.id} alert={alert} />
@@ -267,4 +193,3 @@ export default function AlertsFeed() {
     </section>
   );
 }
-
