@@ -181,15 +181,20 @@ WHERE is_hidden = false
 REVOKE ALL ON TABLE public.missing_alerts FROM anon, authenticated;
 REVOKE ALL ON TABLE public.found_reports FROM anon, authenticated;
 REVOKE ALL ON TABLE public.content_reports FROM anon, authenticated;
+REVOKE ALL ON TABLE public.profiles FROM anon, authenticated;
 
 -- Solo service_role opera tablas base; authenticated solo lectura si es moderador (via RLS)
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.missing_alerts TO service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.found_reports TO service_role;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.content_reports TO service_role;
+-- Supabase ya no concede permisos automáticos en `public`: sin esto /api/moderation responde 403
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE public.profiles TO service_role;
 
 GRANT SELECT ON TABLE public.missing_alerts TO authenticated;
 GRANT SELECT ON TABLE public.found_reports TO authenticated;
 GRANT SELECT, UPDATE ON TABLE public.content_reports TO authenticated;
+-- Cada usuario ve y edita su perfil (via RLS), pero nunca la columna `role`
+GRANT SELECT, UPDATE (full_name, phone) ON TABLE public.profiles TO authenticated;
 
 -- Vistas públicas sanitizadas: solo SELECT
 REVOKE ALL ON TABLE public.missing_alerts_public FROM anon, authenticated;

@@ -12,6 +12,7 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
+import { isMissingOrExample } from '../src/lib/config/placeholders.mjs';
 
 function loadEnvLocal() {
   const envPath = path.resolve(process.cwd(), '.env.local');
@@ -97,6 +98,12 @@ function runStaticSqlAudit() {
     /AND\s+role\s*=\s*\(\s*SELECT\s+p\.role\s+FROM\s+public\.profiles/i.test(sql)
   );
   check(
+    'Todas las tablas conceden permisos explícitos a service_role',
+    ['profiles', 'missing_alerts', 'found_reports', 'content_reports'].every((table) =>
+      new RegExp(`GRANT\\s+SELECT[^;]*ON\\s+TABLE\\s+public\\.${table}\\s+TO\\s+service_role`, 'i').test(sql)
+    )
+  );
+  check(
     'Storage INSERT restringido a service_role',
     /bucket_id\s*=\s*'alert-photos'\s+AND\s+auth\.role\(\)\s*=\s*'service_role'/i.test(sql)
   );
@@ -135,12 +142,7 @@ async function runLivePersistenceAudit() {
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY || '';
 
   const configured =
-    url.startsWith('http') &&
-    !url.includes('placeholder') &&
-    anonKey &&
-    !anonKey.includes('placeholder') &&
-    serviceKey &&
-    !serviceKey.includes('placeholder');
+    url.startsWith('http') && ![url, anonKey, serviceKey].some((value) => isMissingOrExample(value));
 
   if (!configured) {
     skip(
@@ -162,6 +164,12 @@ async function runLivePersistenceAudit() {
   let foundId = null;
 
   try {
+    const { error: profilesErr } = await admin.from('profiles').select('id').limit(1);
+    check('service_role puede leer profiles (requerido por moderación)', !profilesErr, profilesErr?.message);
+
+    const { data: anonProfiles, error: anonProfilesErr } = await anon.from('profiles').select('id').limit(1);
+    check('anon NO puede leer profiles', anonProfilesErr !== null || !anonProfiles?.length, anonProfilesErr?.message);
+
     // Seed de fixture real con service_role
     const { data: seededAlert, error: seedErr } = await admin
       .from('missing_alerts')
