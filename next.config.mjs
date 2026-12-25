@@ -10,13 +10,16 @@ const supabaseOrigin = (() => {
   }
 })();
 
+// `next dev` (React Refresh) necesita eval; en producción sigue bloqueado.
+const devScriptSrc = process.env.NODE_ENV === 'development' ? " 'unsafe-eval'" : '';
+
 const cspDirectives = [
   "default-src 'self'",
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
   "object-src 'none'",
-  "script-src 'self' 'unsafe-inline' https://challenges.cloudflare.com",
+  `script-src 'self' 'unsafe-inline'${devScriptSrc} https://challenges.cloudflare.com`,
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' data: blob: ${supabaseOrigin}`.trim(),
   `connect-src 'self' https://challenges.cloudflare.com ${supabaseOrigin} ${supabaseOrigin ? supabaseOrigin.replace(/^http/, 'ws') : ''}`.trim(),
