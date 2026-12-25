@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { MessageCircle, RefreshCw, ShieldCheck } from 'lucide-react';
 import { EMERGENCY_CONTACTS } from '@/lib/config/rules';
 import { errorMessage } from '@/lib/utils/errors';
@@ -8,14 +8,12 @@ import TurnstileWidget from './TurnstileWidget';
 import Modal, { ModalActions, ModalError } from './ui/Modal';
 
 interface ContactModalProps {
-  isOpen: boolean;
   onClose: () => void;
   alertId: string;
   targetName: string;
 }
 
 export default function ContactModal({
-  isOpen,
   onClose,
   alertId,
   targetName,
@@ -24,7 +22,14 @@ export default function ContactModal({
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  const isMounted = useRef(false);
+
+  useEffect(() => {
+    isMounted.current = true;
+    return () => {
+      isMounted.current = false;
+    };
+  }, []);
 
   const handleContinue = async () => {
     setError(null);
@@ -42,6 +47,9 @@ export default function ContactModal({
       });
 
       const data = await res.json();
+      // Si se cerró durante la petición, no abrir WhatsApp ni cerrar otro modal.
+      if (!isMounted.current) return;
+
       if (!res.ok || !data.whatsappUrl) {
         throw new Error(data.error || 'No se pudo generar el enlace de contacto');
       }

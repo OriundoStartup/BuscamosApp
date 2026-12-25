@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Flag, CheckCircle, RefreshCw } from 'lucide-react';
 import type { ReportTargetType } from '@/lib/types/database';
 import { errorMessage } from '@/lib/utils/errors';
@@ -16,7 +16,6 @@ const REPORT_REASONS = [
 ];
 
 interface ReportModalProps {
-  isOpen: boolean;
   onClose: () => void;
   targetType: ReportTargetType;
   targetId: string;
@@ -24,7 +23,6 @@ interface ReportModalProps {
 }
 
 export default function ReportModal({
-  isOpen,
   onClose,
   targetType,
   targetId,
@@ -37,7 +35,12 @@ export default function ReportModal({
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  // Cierre automático tras el éxito; si el modal se cierra antes, se cancela.
+  useEffect(() => {
+    if (!success) return;
+    const timer = setTimeout(onClose, 2000);
+    return () => clearTimeout(timer);
+  }, [success, onClose]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -69,11 +72,6 @@ export default function ReportModal({
       }
 
       setSuccess(true);
-      setTimeout(() => {
-        onClose();
-        setSuccess(false);
-        setDetails('');
-      }, 2000);
     } catch (err: unknown) {
       setError(errorMessage(err, 'Error de conexión'));
     } finally {
