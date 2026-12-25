@@ -6,42 +6,39 @@ import Link from 'next/link';
 import {
   Compass,
   MapPin,
-  Camera,
-  Phone,
   AlertCircle,
   CheckCircle,
   RefreshCw,
   PhoneCall,
-  ArrowLeft,
   Users,
 } from 'lucide-react';
 import ImageUploadCompress from '@/components/ImageUploadCompress';
 import TurnstileWidget from '@/components/TurnstileWidget';
+import BackLink from '@/components/ui/BackLink';
+import { FIELD_CLASS } from '@/components/ui/styles';
+import { AGE_LIMITS, EMERGENCY_CONTACTS, PHONE_MIN_LENGTH, PLACEHOLDER_PHOTO } from '@/lib/config/rules';
+import type { SuggestedAlert } from '@/lib/types/database';
+import { alertPath } from '@/lib/utils/alert-links';
+import { cn } from '@/lib/utils/cn';
+import { errorMessage } from '@/lib/utils/errors';
 import { ALL_COMUNAS } from '@/lib/utils/chilean-data';
 
-interface MatchedAlert {
-  id: string;
-  full_name: string;
-  nickname?: string;
-  age: number;
-  comuna: string;
-  photo_url: string;
-  last_seen_date: string;
-  physical_description: string;
-}
+const PERSON_CONDITIONS = [
+  'Desorientado/No recuerda nombre',
+  'Tranquilo/Lúcido',
+  'Requiere asistencia médica urgente',
+];
 
 export default function EncontradoPage() {
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
   const [foundLocation, setFoundLocation] = useState('');
-  const [comuna, setComuna] = useState('Santiago');
+  const [comuna, setComuna] = useState('');
   const [lat, setLat] = useState<number | null>(null);
   const [lng, setLng] = useState<number | null>(null);
   const [isGettingGps, setIsGettingGps] = useState(false);
   const [gpsMessage, setGpsMessage] = useState<string | null>(null);
 
-  const [description, setDescription] = useState(
-    'Persona mayor desorientada, no recuerda su domicilio'
-  );
+  const [description, setDescription] = useState('');
   const [estimatedAge, setEstimatedAge] = useState<number | ''>('');
   const [reporterPhone, setReporterPhone] = useState('');
   const [consent, setConsent] = useState(false);
@@ -50,7 +47,7 @@ export default function EncontradoPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [submittedSuccess, setSubmittedSuccess] = useState(false);
-  const [matches, setMatches] = useState<MatchedAlert[]>([]);
+  const [matches, setMatches] = useState<SuggestedAlert[]>([]);
 
   // Geolocalización rápida del navegador con un toque
   const handleUseMyLocation = () => {
@@ -82,11 +79,19 @@ export default function EncontradoPage() {
     e.preventDefault();
     setErrorMsg(null);
 
+    if (!comuna) {
+      setErrorMsg('Selecciona la comuna donde está la persona');
+      return;
+    }
     if (!foundLocation.trim()) {
       setErrorMsg('Por favor indica dónde encontraste a la persona');
       return;
     }
-    if (!reporterPhone.trim() || reporterPhone.trim().length < 8) {
+    if (!description) {
+      setErrorMsg('Indica el estado de la persona');
+      return;
+    }
+    if (reporterPhone.trim().length < PHONE_MIN_LENGTH) {
       setErrorMsg('Ingresa tu teléfono de contacto para que Carabineros o la familia te ubiquen');
       return;
     }
@@ -126,8 +131,8 @@ export default function EncontradoPage() {
       setMatches(data.potentialMatches || []);
       setSubmittedSuccess(true);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Error de conexión');
+    } catch (err: unknown) {
+      setErrorMsg(errorMessage(err, 'Error de conexión'));
     } finally {
       setIsSubmitting(false);
     }
@@ -135,13 +140,7 @@ export default function EncontradoPage() {
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
-      <Link
-        href="/"
-        className="inline-flex items-center gap-2 text-slate-700 font-bold hover:text-slate-950 min-h-[44px]"
-      >
-        <ArrowLeft className="w-5 h-5" />
-        <span>Volver al inicio</span>
-      </Link>
+      <BackLink />
 
       {submittedSuccess ? (
         /* Pantalla Inmediata de Confirmación e Instrucciones de Seguridad */
@@ -162,18 +161,18 @@ export default function EncontradoPage() {
               </span>
               <div className="flex gap-2">
                 <a
-                  href="tel:133"
+                  href={`tel:${EMERGENCY_CONTACTS.carabineros.phone}`}
                   className="px-4 py-2 bg-red-600 text-white font-black rounded-xl flex items-center gap-2 min-h-[48px]"
                 >
                   <PhoneCall className="w-4 h-4" />
-                  <span>133 Carabineros</span>
+                  <span>{EMERGENCY_CONTACTS.carabineros.label}</span>
                 </a>
                 <a
-                  href="tel:134"
+                  href={`tel:${EMERGENCY_CONTACTS.pdi.phone}`}
                   className="px-4 py-2 bg-yellow-400 text-slate-900 font-black rounded-xl flex items-center gap-2 min-h-[48px]"
                 >
                   <PhoneCall className="w-4 h-4" />
-                  <span>134 PDI</span>
+                  <span>{EMERGENCY_CONTACTS.pdi.label}</span>
                 </a>
               </div>
             </div>
@@ -198,12 +197,12 @@ export default function EncontradoPage() {
                   >
                     <div className="relative w-16 h-16 rounded-xl overflow-hidden border border-slate-300 flex-shrink-0">
                       <Image
-                        src={m.photo_url || '/placeholder-avatar.svg'}
+                        src={m.photo_url || PLACEHOLDER_PHOTO}
                         alt={m.full_name}
                         fill
                         sizes="64px"
                         className="object-cover"
-                        unoptimized={(m.photo_url || '/placeholder-avatar.svg').startsWith('/')}
+                        unoptimized={(m.photo_url || PLACEHOLDER_PHOTO).startsWith('/')}
                       />
                     </div>
                     <div className="flex-1 min-w-0">
@@ -218,7 +217,7 @@ export default function EncontradoPage() {
                       </p>
                     </div>
                     <Link
-                      href={`/alerta/${m.id}`}
+                      href={alertPath(m.id)}
                       className="px-3 py-2 bg-red-600 hover:bg-red-700 text-white font-bold text-xs rounded-xl min-h-[44px] flex items-center flex-shrink-0"
                     >
                       Ver Alerta
@@ -297,14 +296,16 @@ export default function EncontradoPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label htmlFor="found-comuna" className="block text-xs font-bold text-slate-700 mb-1">
-                    Comuna
+                    Comuna <span className="text-red-600">*</span>
                   </label>
                   <select
                     id="found-comuna"
+                    required
                     value={comuna}
                     onChange={(e) => setComuna(e.target.value)}
-                    className="w-full p-3 bg-white border-2 border-slate-300 rounded-xl text-base font-semibold min-h-[48px]"
+                    className={cn(FIELD_CLASS, 'font-semibold focus:ring-emerald-500')}
                   >
+                    <option value="">Selecciona la comuna</option>
                     {ALL_COMUNAS.map((c) => (
                       <option key={c} value={c}>
                         {c}
@@ -324,7 +325,7 @@ export default function EncontradoPage() {
                     value={foundLocation}
                     onChange={(e) => setFoundLocation(e.target.value)}
                     placeholder="Ej. Paradero 14, frente al banco"
-                    className="w-full p-3 bg-white border-2 border-slate-300 rounded-xl text-base min-h-[48px]"
+                    className={cn(FIELD_CLASS, 'focus:ring-emerald-500')}
                   />
                 </div>
               </div>
@@ -333,17 +334,14 @@ export default function EncontradoPage() {
             {/* 3. Estado de la persona y edad estimada */}
             <div className="space-y-3">
               <label className="block text-base font-bold text-slate-900">
-                3. Estado de la persona
+                3. Estado de la persona <span className="text-red-600">*</span>
               </label>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                {[
-                  'Desorientado/No recuerda nombre',
-                  'Tranquilo/Lúcido',
-                  'Requiere asistencia médica urgente',
-                ].map((option) => (
+                {PERSON_CONDITIONS.map((option) => (
                   <button
                     key={option}
                     type="button"
+                    aria-pressed={description === option}
                     onClick={() => setDescription(option)}
                     className={`p-3 rounded-xl border-2 text-xs font-bold text-left min-h-[48px] transition-all ${
                       description === option
@@ -363,12 +361,12 @@ export default function EncontradoPage() {
                 <input
                   id="estimated-age"
                   type="number"
-                  min={18}
-                  max={130}
+                  min={AGE_LIMITS.min}
+                  max={AGE_LIMITS.max}
                   value={estimatedAge}
                   onChange={(e) => setEstimatedAge(e.target.value ? Number(e.target.value) : '')}
                   placeholder="Ej. 75"
-                  className="w-full sm:w-40 p-3 bg-white border-2 border-slate-300 rounded-xl text-base min-h-[48px]"
+                  className={cn(FIELD_CLASS, 'sm:w-40 focus:ring-emerald-500')}
                 />
               </div>
             </div>
@@ -385,7 +383,7 @@ export default function EncontradoPage() {
                 value={reporterPhone}
                 onChange={(e) => setReporterPhone(e.target.value)}
                 placeholder="Ej. +56 9 1234 5678"
-                className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base font-bold min-h-[48px] focus:ring-2 focus:ring-emerald-500"
+                className={cn(FIELD_CLASS, 'font-bold focus:ring-emerald-500')}
               />
               <p className="text-xs text-slate-500">
                 Solo para que Carabineros o el familiar te llamen de inmediato.

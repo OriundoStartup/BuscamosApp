@@ -1,8 +1,9 @@
-/** @type {import('next').NextConfig} */
+import { isMissingOrExample } from './src/lib/config/placeholders.mjs';
+
 const supabaseOrigin = (() => {
   try {
     const raw = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    if (!raw || raw.includes('placeholder')) return '';
+    if (isMissingOrExample(raw)) return '';
     return new URL(raw).origin;
   } catch {
     return '';
@@ -33,6 +34,7 @@ const securityHeaders = [
   { key: 'Permissions-Policy', value: 'camera=(self), geolocation=(self), microphone=(), payment=()' },
 ];
 
+/** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,

@@ -2,8 +2,12 @@ import { createClient } from '@supabase/supabase-js';
 import {
   ALLOWED_IMAGE_MIME_TYPES,
   MAX_IMAGE_BYTES,
+  MAX_IMAGE_MB,
+  type ImageMimeType,
   isAdminSupabaseConfigured,
 } from '@/lib/config/site';
+import { ALERTS_CHANNEL, type AlertEvent } from '@/lib/config/rules';
+import { errorMessage } from '@/lib/utils/errors';
 
 export function getAdminClient() {
   if (!isAdminSupabaseConfigured()) {
@@ -22,18 +26,19 @@ export function getAdminClient() {
   );
 }
 
-const MIME_TO_EXT: Record<string, string> = {
+const MIME_TO_EXT: Record<ImageMimeType, string> = {
   'image/jpeg': 'jpg',
   'image/png': 'png',
   'image/webp': 'webp',
 };
 
 const STORAGE_BUCKET = 'alert-photos';
+const PUBLIC_PHOTO_PREFIX = `/storage/v1/object/public/${STORAGE_BUCKET}/`;
 
 /**
  * Detecta el tipo MIME real mediante magic bytes (previene archivos falsificados o XSS disfrazado de imagen).
  */
-export function detectImageMimeFromMagicBytes(buffer: Buffer): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+export function detectImageMimeFromMagicBytes(buffer: Buffer): ImageMimeType | null {
   if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
     return 'image/jpeg';
   }
@@ -163,7 +168,7 @@ function stripWebpMetadata(buffer: Buffer): Buffer {
 
 export function stripImageMetadata(
   buffer: Buffer,
-  mimeType: 'image/jpeg' | 'image/png' | 'image/webp'
+  mimeType: ImageMimeType
 ): Buffer {
   if (mimeType === 'image/jpeg') return stripJpegMetadata(buffer);
   if (mimeType === 'image/png') return stripPngMetadata(buffer);
@@ -174,7 +179,7 @@ export function stripImageMetadata(
  * Valida estrictamente formato data URL, tipo MIME declarado, magic bytes reales, tamaño y limpia EXIF.
  */
 export function parseAndValidateBase64Image(base64Data: string): {
-  mimeType: 'image/jpeg' | 'image/png' | 'image/webp';
+  mimeType: ImageMimeType;
   ext: string;
   buffer: Buffer;
 } {
@@ -183,14 +188,14 @@ export function parseAndValidateBase64Image(base64Data: string): {
     throw new Error('Formato de imagen inválido. Solo se aceptan JPEG, PNG o WebP en base64.');
   }
 
-  const declaredMime = matches[1] as 'image/jpeg' | 'image/png' | 'image/webp';
+  const declaredMime = matches[1] as ImageMimeType;
   if (!(ALLOWED_IMAGE_MIME_TYPES as readonly string[]).includes(declaredMime)) {
     throw new Error('Tipo de archivo no permitido. Usa JPEG, PNG o WebP.');
   }
 
   const rawBuffer = Buffer.from(matches[2], 'base64');
   if (rawBuffer.length === 0 || rawBuffer.length > MAX_IMAGE_BYTES) {
-    throw new Error('La fotografía supera el límite máximo permitido de 5 MB.');
+    throw new Error(`La fotografía supera el límite máximo permitido de ${MAX_IMAGE_MB} MB.`);
   }
 
   const detectedMime = detectImageMimeFromMagicBytes(rawBuffer);
@@ -202,7 +207,7 @@ export function parseAndValidateBase64Image(base64Data: string): {
 
   return {
     mimeType: detectedMime,
-    ext: MIME_TO_EXT[detectedMime] || 'jpg',
+    ext: MIME_TO_EXT[detectedMime],
     buffer: cleanBuffer,
   };
 }
@@ -219,7 +224,7 @@ export function isAllowedPhotoUrl(photoUrl: string): boolean {
     const parsed = new URL(photoUrl);
     return (
       parsed.origin === allowedOrigin &&
-      parsed.pathname.startsWith(`/storage/v1/object/public/${STORAGE_BUCKET}/`)
+      parsed.pathname.startsWith(PUBLIC_PHOTO_PREFIX)
     );
   } catch {
     return false;
@@ -255,22 +260,17 @@ export async function uploadImageToStorage(base64Data: string): Promise<string> 
  * Elimina archivos reales del bucket de Storage a partir de sus URLs públicas (cumplimiento derecho al olvido).
  */
 export async function deletePhotosFromStorage(photoUrls: (string | null | undefined)[]): Promise<number> {
-  const prefix = `/storage/v1/object/public/${STORAGE_BUCKET}/`;
   const objectPaths: string[] = [];
 
   for (const url of photoUrls) {
     if (!url || !isAllowedPhotoUrl(url)) continue;
     try {
-      const pathname = new URL(url).pathname;
-      const idx = pathname.indexOf(prefix);
-      if (idx !== -1) {
-        const objectPath = decodeURIComponent(pathname.slice(idx + prefix.length));
-        if (objectPath && !objectPath.includes('..')) {
-          objectPaths.push(objectPath);
-        }
+      const objectPath = decodeURIComponent(new URL(url).pathname.slice(PUBLIC_PHOTO_PREFIX.length));
+      if (objectPath && !objectPath.includes('..')) {
+        objectPaths.push(objectPath);
       }
     } catch {
-      // Ignorar URLs inválidas
+      // Ignorar rutas con codificación inválida
     }
   }
 
@@ -289,10 +289,10 @@ export async function deletePhotosFromStorage(photoUrls: (string | null | undefi
 /**
  * Notifica actualizaciones en tiempo real por canal Broadcast (sin exponer columnas privadas de tablas).
  */
-export async function broadcastAlertsUpdate(event: 'alert_created' | 'alert_updated' | 'alert_hidden'): Promise<void> {
+export async function broadcastAlertsUpdate(event: AlertEvent): Promise<void> {
   try {
     const admin = getAdminClient();
-    const channel = admin.channel('alerts_updates');
+    const channel = admin.channel(ALERTS_CHANNEL);
     await channel.send({
       type: 'broadcast',
       event,
@@ -300,6 +300,6 @@ export async function broadcastAlertsUpdate(event: 'alert_created' | 'alert_upda
     });
     await admin.removeChannel(channel);
   } catch (err) {
-    console.warn('No se pudo emitir broadcast Realtime:', err instanceof Error ? err.message : 'unknown');
+    console.warn('No se pudo emitir broadcast Realtime:', errorMessage(err));
   }
 }

@@ -1,77 +1,28 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createFoundReportSchema } from '@/lib/validations/found';
-import { verifyTurnstileToken } from '@/lib/utils/turnstile';
-import { checkRateLimit, getClientIp, isRequestTooLarge } from '@/lib/utils/security';
-import { getAdminClient, isAllowedPhotoUrl, uploadImageToStorage } from '@/lib/supabase/admin';
-import { isAdminSupabaseConfigured } from '@/lib/config/site';
-
-const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024;
+import { errorMessage } from '@/lib/utils/errors';
+import { evaluateMatch } from '@/lib/utils/matching';
+import { getAdminClient } from '@/lib/supabase/admin';
+import { MATCHING, MAX_BODY_BYTES, RATE_LIMITS } from '@/lib/config/rules';
+import { guardPublicForm, resolvePhotoUrl } from '@/lib/api/public-form';
+import type { SuggestedAlert } from '@/lib/types/database';
 
 export async function POST(request: NextRequest) {
   try {
-    const ip = getClientIp(request.headers);
-    const rateLimit = checkRateLimit(`found_${ip}`, 10, 3600);
-    if (!rateLimit.success) {
-      return NextResponse.json(
-        { error: 'Demasiadas solicitudes. Por favor espera antes de enviar otro reporte.' },
-        { status: 429 }
-      );
-    }
+    const form = await guardPublicForm(request, {
+      schema: createFoundReportSchema,
+      rateLimit: RATE_LIMITS.createFound,
+      maxBytes: MAX_BODY_BYTES.withPhoto,
+      messages: {
+        rateLimited: 'Demasiadas solicitudes. Por favor espera antes de enviar otro reporte.',
+        invalid: 'Datos incompletos',
+      },
+    });
+    if (form.response) return form.response;
+    const data = form.data;
 
-    if (isRequestTooLarge(request.headers, MAX_JSON_BODY_BYTES)) {
-      return NextResponse.json(
-        { error: 'La solicitud supera el tamaño máximo permitido.' },
-        { status: 413 }
-      );
-    }
-
-    const body = await request.json();
-    const validationResult = createFoundReportSchema.safeParse(body);
-
-    if (!validationResult.success) {
-      return NextResponse.json(
-        { error: 'Datos incompletos', details: validationResult.error.flatten().fieldErrors },
-        { status: 400 }
-      );
-    }
-
-    const data = validationResult.data;
-
-    const turnstileResult = await verifyTurnstileToken(data.turnstileToken, ip);
-    if (!turnstileResult.success) {
-      return NextResponse.json(
-        { error: 'Verificación de seguridad fallida.' },
-        { status: 403 }
-      );
-    }
-
-    if (!isAdminSupabaseConfigured()) {
-      return NextResponse.json(
-        { error: 'El servidor no tiene configurada la conexión a la base de datos.' },
-        { status: 503 }
-      );
-    }
-
-    let finalPhotoUrl: string | null = null;
-    if (data.photoBase64) {
-      try {
-        finalPhotoUrl = await uploadImageToStorage(data.photoBase64);
-      } catch (err) {
-        console.error('Error al subir foto del reporte encontrado:', err instanceof Error ? err.message : 'unknown');
-        return NextResponse.json(
-          { error: err instanceof Error ? err.message : 'No se pudo subir la fotografía. Reintenta.' },
-          { status: 400 }
-        );
-      }
-    } else if (data.photoUrl) {
-      if (!isAllowedPhotoUrl(data.photoUrl)) {
-        return NextResponse.json(
-          { error: 'URL de fotografía no permitida. Sube la foto directamente desde el formulario.' },
-          { status: 400 }
-        );
-      }
-      finalPhotoUrl = data.photoUrl;
-    }
+    const photo = await resolvePhotoUrl(data);
+    if (photo.response) return photo.response;
 
     const admin = getAdminClient();
 
@@ -85,7 +36,7 @@ export async function POST(request: NextRequest) {
         lat: data.lat ?? null,
         lng: data.lng ?? null,
         description: data.description,
-        photo_url: finalPhotoUrl,
+        photo_url: photo.data,
         status: 'pending',
         is_hidden: false,
       })
@@ -100,36 +51,41 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Coincidencias por comuna, rango de edad (±10 años) y ventana de fecha (60 días)
-    const sixtyDaysAgo = new Date(Date.now() - 60 * 24 * 60 * 60 * 1000).toISOString();
-    let matchesQuery = admin
+    const { data: candidates, error: candidatesError } = await admin
       .from('missing_alerts_public')
       .select('id, full_name, nickname, age, comuna, photo_url, last_seen_date, physical_description')
       .eq('status', 'active')
       .eq('comuna', data.comuna)
-      .gte('last_seen_date', sixtyDaysAgo)
       .order('created_at', { ascending: false })
-      .limit(5);
+      .limit(MATCHING.candidateLimit);
 
-    if (typeof data.estimatedAge === 'number') {
-      matchesQuery = matchesQuery
-        .gte('age', Math.max(18, data.estimatedAge - 10))
-        .lte('age', Math.min(130, data.estimatedAge + 10));
+    if (candidatesError) {
+      console.error('Error buscando coincidencias del reporte:', candidatesError.message);
     }
 
-    const { data: matchedAlerts } = await matchesQuery;
+    const report = {
+      comuna: data.comuna,
+      estimated_age: data.estimatedAge,
+      created_at: inserted.created_at,
+    };
+    const potentialMatches = ((candidates || []) as SuggestedAlert[])
+      .map((alert) => ({ alert, score: evaluateMatch(alert, report)?.score ?? 0 }))
+      .filter((match) => match.score > 0)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, MATCHING.maxSuggestions)
+      .map((match) => match.alert);
 
     return NextResponse.json(
       {
         success: true,
         reportId: inserted.id,
-        potentialMatches: matchedAlerts || [],
+        potentialMatches,
         message: 'Reporte registrado correctamente.',
       },
       { status: 201 }
     );
   } catch (error) {
-    console.error('Error en POST /api/found:', error instanceof Error ? error.message : 'unknown');
+    console.error('Error en POST /api/found:', errorMessage(error));
     return NextResponse.json(
       { error: 'Ocurrió un error inesperado al procesar el reporte' },
       { status: 500 }

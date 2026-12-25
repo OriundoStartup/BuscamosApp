@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
+import { errorMessage } from '@/lib/utils/errors';
 import { deletePhotosFromStorage, getAdminClient } from '@/lib/supabase/admin';
 import { SITE_CONFIG, isAdminSupabaseConfigured } from '@/lib/config/site';
 
@@ -75,7 +76,7 @@ export async function POST(request: NextRequest) {
       result: data,
     });
   } catch (err) {
-    console.error('Error en POST /api/cron/cleanup:', err instanceof Error ? err.message : 'unknown');
+    console.error('Error en POST /api/cron/cleanup:', errorMessage(err));
     return NextResponse.json({ error: 'Error inesperado.' }, { status: 500 });
   }
 }

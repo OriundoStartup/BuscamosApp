@@ -72,7 +72,7 @@ describe('API route guards & privacy', () => {
   it('GET /api/alerts/[id] rejects malformed UUID with 400', async () => {
     const { GET } = await import('@/app/api/alerts/[id]/route');
     const req = new NextRequest('http://localhost/api/alerts/not-a-uuid');
-    const res = await GET(req, { params: { id: 'not-a-uuid' } });
+    const res = await GET(req, { params: Promise.resolve({ id: 'not-a-uuid' }) });
     expect(res.status).toBe(400);
   });
 
@@ -127,7 +127,7 @@ describe('API route guards & privacy', () => {
       headers: { 'content-type': 'application/json', 'x-real-ip': '10.0.0.9' },
     });
     const postRes = await POST(postReq, {
-      params: { id: '11111111-2222-3333-4444-555555555555' },
+      params: Promise.resolve({ id: '11111111-2222-3333-4444-555555555555' }),
     });
     expect(postRes.status).toBe(400);
   });

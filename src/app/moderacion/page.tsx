@@ -1,23 +1,15 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
-import Link from 'next/link';
-import { ShieldCheck, EyeOff, ArrowLeft, LogOut, RefreshCw, AlertCircle } from 'lucide-react';
+import { ShieldCheck, EyeOff, LogOut, RefreshCw, AlertCircle } from 'lucide-react';
 import { createClient } from '@/lib/supabase/client';
+import type { ContentReport } from '@/lib/types/database';
+import BackLink from '@/components/ui/BackLink';
+import { FIELD_CLASS } from '@/components/ui/styles';
 import { isPublicSupabaseConfigured } from '@/lib/config/site';
 
-interface ReportItem {
-  id: string;
-  target_type: 'missing_alert' | 'found_report';
-  target_id: string;
-  reason: string;
-  details?: string | null;
-  status: 'pending' | 'reviewed' | 'dismissed';
-  created_at: string;
-}
-
 export default function ModeracionPage() {
-  const [reports, setReports] = useState<ReportItem[]>([]);
+  const [reports, setReports] = useState<ContentReport[]>([]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isAuthenticated, setIsAuthenticated] = useState(false);
@@ -44,7 +36,7 @@ export default function ModeracionPage() {
         return;
       }
 
-      setReports((data.reports || []) as ReportItem[]);
+      setReports((data.reports || []) as ContentReport[]);
       setModeratorName(data.moderator?.name || null);
       setIsAuthenticated(true);
     } catch {
@@ -134,13 +126,7 @@ export default function ModeracionPage() {
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      <Link
-        href="/"
-        className="inline-flex items-center gap-2 text-slate-700 font-bold hover:text-slate-950 min-h-[48px]"
-      >
-        <ArrowLeft className="w-5 h-5" />
-        <span>Volver al inicio</span>
-      </Link>
+      <BackLink />
 
       <div className="border-b border-slate-200 pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
@@ -198,7 +184,7 @@ export default function ModeracionPage() {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
-                className="w-full p-3 bg-white border-2 border-slate-300 rounded-xl text-base min-h-[48px]"
+                className={FIELD_CLASS}
               />
             </div>
 
@@ -213,7 +199,7 @@ export default function ModeracionPage() {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 autoComplete="current-password"
-                className="w-full p-3 bg-white border-2 border-slate-300 rounded-xl text-base min-h-[48px]"
+                className={FIELD_CLASS}
               />
             </div>
 

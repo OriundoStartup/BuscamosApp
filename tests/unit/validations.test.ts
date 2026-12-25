@@ -112,3 +112,23 @@ describe('createContentReportSchema (real)', () => {
     expect(missingCaptcha.success).toBe(false);
   });
 });
+
+describe('mensajes de error en español', () => {
+  it('informa los campos obligatorios que faltan', () => {
+    const res = createAlertSchema.safeParse({});
+    expect(res.success).toBe(false);
+    const messages = res.error!.issues.map((issue) => issue.message);
+    expect(messages).toEqual(
+      expect.arrayContaining(['El nombre es obligatorio', 'La edad es obligatoria', 'La comuna es obligatoria'])
+    );
+    expect(messages.filter((m) => /invalid|expected/i.test(m))).toEqual([]);
+  });
+
+  it('usa los mensajes propios ante tipos incorrectos', () => {
+    const res = createFoundReportSchema.safeParse({ estimatedAge: 'abc', reporterPhone: 5 });
+    const messages = res.error!.issues.map((issue) => issue.message);
+    expect(messages).toEqual(
+      expect.arrayContaining(['La edad debe ser un número', 'Tu teléfono de contacto es obligatorio'])
+    );
+  });
+});

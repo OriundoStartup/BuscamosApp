@@ -1,31 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
 import { broadcastAlertsUpdate, getAdminClient } from '@/lib/supabase/admin';
 import { updateAlertStatusSchema } from '@/lib/validations/alert';
-import {
-  checkRateLimit,
-  getClientIp,
-  verifyManageToken,
-} from '@/lib/utils/security';
-import { isAdminSupabaseConfigured } from '@/lib/config/site';
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+import { errorMessage } from '@/lib/utils/errors';
+import { verifyManageToken } from '@/lib/utils/security';
+import { isUuid } from '@/lib/utils/uuid';
+import { RATE_LIMITS } from '@/lib/config/rules';
+import { enforceRateLimit, jsonError, requireDatabase } from '@/lib/api/public-form';
 
 export async function GET(
   _request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const alertId = params.id;
-    if (!UUID_REGEX.test(alertId)) {
-      return NextResponse.json({ error: 'ID de alerta inválido' }, { status: 400 });
-    }
+    const { id: alertId } = await params;
+    if (!isUuid(alertId)) return jsonError('ID de alerta inválido', 400);
 
-    if (!isAdminSupabaseConfigured()) {
-      return NextResponse.json(
-        { error: 'Base de datos no configurada' },
-        { status: 503 }
-      );
-    }
+    const unavailable = requireDatabase();
+    if (unavailable) return unavailable;
 
     const admin = getAdminClient();
     const { data, error } = await admin
@@ -43,26 +35,24 @@ export async function GET(
 
     return NextResponse.json({ alert: data });
   } catch (err) {
-    console.error('Error en GET /api/alerts/[id]:', err instanceof Error ? err.message : 'unknown');
+    console.error('Error en GET /api/alerts/[id]:', errorMessage(err));
     return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
   }
 }
 
 export async function PATCH(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const ip = getClientIp(request.headers);
-    const rateLimit = checkRateLimit(`patch_alert_${ip}`, 10, 300);
-    if (!rateLimit.success) {
-      return NextResponse.json(
-        { error: 'Demasiados intentos. Por favor espera unos minutos.' },
-        { status: 429 }
-      );
-    }
+    const limited = await enforceRateLimit(
+      request,
+      RATE_LIMITS.updateAlert,
+      'Demasiados intentos. Por favor espera unos minutos.'
+    );
+    if (limited) return limited;
 
-    const alertId = params.id;
+    const { id: alertId } = await params;
     const body = await request.json();
 
     const parseResult = updateAlertStatusSchema.safeParse({
@@ -72,17 +62,13 @@ export async function PATCH(
 
     if (!parseResult.success) {
       return NextResponse.json(
-        { error: 'Parámetros inválidos', details: parseResult.error.flatten().fieldErrors },
+        { error: 'Parámetros inválidos', details: z.flattenError(parseResult.error).fieldErrors },
         { status: 400 }
       );
     }
 
-    if (!isAdminSupabaseConfigured()) {
-      return NextResponse.json(
-        { error: 'Base de datos no configurada' },
-        { status: 503 }
-      );
-    }
+    const unavailable = requireDatabase();
+    if (unavailable) return unavailable;
 
     const { token, status } = parseResult.data;
     const admin = getAdminClient();
@@ -139,7 +125,7 @@ export async function PATCH(
       message: status === 'found' ? '¡Marcado como encontrado exitosamente!' : 'Alerta cerrada.',
     });
   } catch (err) {
-    console.error('Error en PATCH /api/alerts/[id]:', err instanceof Error ? err.message : 'unknown');
+    console.error('Error en PATCH /api/alerts/[id]:', errorMessage(err));
     return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
   }
 }

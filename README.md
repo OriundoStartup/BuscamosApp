@@ -66,7 +66,7 @@
 | **Supabase DB** | Pausa tras 7 días sin tráfico. | Cron gratuito cada 48 h a `GET /api/health`. |
 | **Supabase Storage** | 1 GB de almacenamiento. | Compresión en cliente (máx. 1280px sin EXIF) + limpieza automática vía `POST /api/cron/cleanup`. |
 | **Vercel Hobby** | Uso no comercial. | Proyecto 100% gratuito, sin publicidad ni donaciones. |
-| **Rate limiting** | En memoria por instancia serverless. | Protección básica integrada; migrar a Upstash Redis (free tier) al escalar tráfico. |
+| **Rate limiting** | Sin Upstash, el conteo es en memoria por instancia serverless. | Define `UPSTASH_REDIS_REST_URL` y `UPSTASH_REDIS_REST_TOKEN` (free tier) para compartirlo entre instancias. Si Upstash falla, se vuelve al conteo en memoria. |
 
 ---
 
@@ -76,4 +76,4 @@
 - Configurar cron externo para `/api/cron/cleanup` (retención/anonimización automática) y `/api/health` (keep-alive).
 - Alianzas con municipalidades (14XX), SENAMA y organizaciones comunitarias.
 - Notificaciones push / WhatsApp Cloud o Telegram cuando surja una coincidencia en la misma comuna.
-- Migrar rate limiter a Upstash Redis y agregar pruebas E2E en navegador real con Playwright.
+- Crear la base de Upstash Redis al desplegar en Vercel y agregar pruebas E2E en navegador real con Playwright.

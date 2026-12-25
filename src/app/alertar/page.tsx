@@ -2,7 +2,6 @@
 
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
 import {
   UserX,
   AlertCircle,
@@ -11,11 +10,16 @@ import {
   Phone,
   MapPin,
   HeartPulse,
-  ArrowLeft,
 } from 'lucide-react';
 import ImageUploadCompress from '@/components/ImageUploadCompress';
 import TurnstileWidget from '@/components/TurnstileWidget';
-import { CHILE_REGIONES, RegionData } from '@/lib/utils/chilean-data';
+import BackLink from '@/components/ui/BackLink';
+import { FIELD_CLASS } from '@/components/ui/styles';
+import { AGE_LIMITS, PHONE_MIN_LENGTH } from '@/lib/config/rules';
+import { manageAlertPath, manageTokenKey } from '@/lib/utils/alert-links';
+import { CHILE_REGIONES } from '@/lib/utils/chilean-data';
+import { cn } from '@/lib/utils/cn';
+import { errorMessage } from '@/lib/utils/errors';
 
 export default function AlertarPage() {
   const router = useRouter();
@@ -27,10 +31,8 @@ export default function AlertarPage() {
   const [gender, setGender] = useState('No especificado');
   const [physicalDescription, setPhysicalDescription] = useState('');
   const [medicalNotes, setMedicalNotes] = useState('');
-  const [selectedRegion, setSelectedRegion] = useState(
-    'Región Metropolitana de Santiago'
-  );
-  const [comuna, setComuna] = useState('Santiago');
+  const [selectedRegion, setSelectedRegion] = useState('');
+  const [comuna, setComuna] = useState('');
   const [lastSeenLocation, setLastSeenLocation] = useState('');
   const [lastSeenDate, setLastSeenDate] = useState(() => {
     const now = new Date();
@@ -49,17 +51,11 @@ export default function AlertarPage() {
   const [globalError, setGlobalError] = useState<string | null>(null);
 
   // Lista de comunas según la región seleccionada
-  const currentRegionObj = CHILE_REGIONES.find(
-    (r: RegionData) => r.region === selectedRegion
-  );
-  const comunasOptions = currentRegionObj ? currentRegionObj.comunas : [];
+  const comunasOptions = CHILE_REGIONES.find((r) => r.region === selectedRegion)?.comunas ?? [];
 
   const handleRegionChange = (newRegion: string) => {
     setSelectedRegion(newRegion);
-    const regionData = CHILE_REGIONES.find((r) => r.region === newRegion);
-    if (regionData && regionData.comunas.length > 0) {
-      setComuna(regionData.comunas[0]);
-    }
+    setComuna('');
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -72,17 +68,20 @@ export default function AlertarPage() {
     if (!fullName.trim() || fullName.trim().length < 3) {
       newErrors.fullName = 'Ingresa el nombre completo (mínimo 3 caracteres)';
     }
-    if (!age || Number(age) < 18 || Number(age) > 130) {
-      newErrors.age = 'Ingresa una edad válida (18 a 130)';
+    if (!age || age < AGE_LIMITS.min || age > AGE_LIMITS.max) {
+      newErrors.age = `Ingresa una edad válida (${AGE_LIMITS.min} a ${AGE_LIMITS.max})`;
     }
     if (!physicalDescription.trim() || physicalDescription.trim().length < 10) {
       newErrors.physicalDescription =
         'Describe la vestimenta y rasgos físicos (mínimo 10 caracteres)';
     }
+    if (!comuna) {
+      newErrors.comuna = 'Selecciona la región y la comuna';
+    }
     if (!lastSeenLocation.trim() || lastSeenLocation.trim().length < 3) {
       newErrors.lastSeenLocation = 'Indica una referencia de la última vez visto';
     }
-    if (!contactPhone.trim() || contactPhone.trim().length < 8) {
+    if (contactPhone.trim().length < PHONE_MIN_LENGTH) {
       newErrors.contactPhone = 'Ingresa un teléfono válido de contacto (+56 9...)';
     }
     if (!consent) {
@@ -134,32 +133,26 @@ export default function AlertarPage() {
       // Guardar el token secreto en localStorage para gestión posterior del creador
       if (result.manageToken && result.alertId) {
         try {
-          localStorage.setItem(`manage_token_${result.alertId}`, result.manageToken);
+          localStorage.setItem(manageTokenKey(result.alertId), result.manageToken);
         } catch (storageErr) {
           console.warn('No se pudo guardar token en localStorage:', storageErr);
         }
 
         // Redirigir usando fragmento (#token=...) para no enviar el secreto en logs/Referer HTTP
-        router.push(`/alerta/${result.alertId}#token=${encodeURIComponent(result.manageToken)}`);
+        router.push(manageAlertPath(result.alertId, result.manageToken));
       } else {
         router.push('/');
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error('Error al enviar alerta:', err);
-      setGlobalError(err.message || 'Error de conexión. Por favor reintenta.');
+      setGlobalError(errorMessage(err, 'Error de conexión. Por favor reintenta.'));
       setIsSubmitting(false);
     }
   };
 
   return (
     <div className="max-w-2xl mx-auto space-y-6">
-      <Link
-        href="/"
-        className="inline-flex items-center gap-2 text-slate-700 font-bold hover:text-slate-950 min-h-[44px]"
-      >
-        <ArrowLeft className="w-5 h-5" />
-        <span>Volver al inicio</span>
-      </Link>
+      <BackLink />
 
       <div className="bg-white rounded-3xl shadow-xl border-2 border-slate-200 p-6 sm:p-8 space-y-6">
         {/* Cabecera del formulario */}
@@ -208,7 +201,7 @@ export default function AlertarPage() {
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 placeholder="Ej. Carmen Gloria Muñoz Vidal"
-                className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base focus:ring-2 focus:ring-red-500 min-h-[48px]"
+                className={FIELD_CLASS}
               />
               {errors.fullName && (
                 <p className="text-xs text-red-600 font-bold mt-1">{errors.fullName}</p>
@@ -226,7 +219,7 @@ export default function AlertarPage() {
                   value={nickname}
                   onChange={(e) => setNickname(e.target.value)}
                   placeholder="Ej. Tita, Abuela Carmen"
-                  className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base focus:ring-2 focus:ring-red-500 min-h-[48px]"
+                  className={FIELD_CLASS}
                 />
               </div>
 
@@ -238,12 +231,12 @@ export default function AlertarPage() {
                   id="age"
                   type="number"
                   required
-                  min={18}
-                  max={130}
+                  min={AGE_LIMITS.min}
+                  max={AGE_LIMITS.max}
                   value={age}
                   onChange={(e) => setAge(e.target.value ? Number(e.target.value) : '')}
                   placeholder="Ej. 79"
-                  className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base focus:ring-2 focus:ring-red-500 min-h-[48px]"
+                  className={FIELD_CLASS}
                 />
                 {errors.age && (
                   <p className="text-xs text-red-600 font-bold mt-1">{errors.age}</p>
@@ -259,7 +252,7 @@ export default function AlertarPage() {
                 id="gender"
                 value={gender}
                 onChange={(e) => setGender(e.target.value)}
-                className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base font-semibold focus:ring-2 focus:ring-red-500 min-h-[48px]"
+                className={cn(FIELD_CLASS, 'font-semibold')}
               >
                 <option value="No especificado">No especificado</option>
                 <option value="Femenino">Femenino</option>
@@ -282,7 +275,7 @@ export default function AlertarPage() {
                 value={physicalDescription}
                 onChange={(e) => setPhysicalDescription(e.target.value)}
                 placeholder="Indica ropa que vestía, contextura, si usa lentes, bastón, color de pelo, etc."
-                className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base focus:ring-2 focus:ring-red-500"
+                className={FIELD_CLASS}
               />
               {errors.physicalDescription && (
                 <p className="text-xs text-red-600 font-bold mt-1">{errors.physicalDescription}</p>
@@ -318,14 +311,15 @@ export default function AlertarPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label htmlFor="region-select" className="block text-base font-bold text-slate-900 mb-1">
-                  Región
+                  Región <span className="text-red-600">*</span>
                 </label>
                 <select
                   id="region-select"
                   value={selectedRegion}
                   onChange={(e) => handleRegionChange(e.target.value)}
-                  className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base font-semibold focus:ring-2 focus:ring-red-500 min-h-[48px]"
+                  className={cn(FIELD_CLASS, 'font-semibold')}
                 >
+                  <option value="">Selecciona la región</option>
                   {CHILE_REGIONES.map((r) => (
                     <option key={r.region} value={r.region}>
                       {r.region}
@@ -341,15 +335,22 @@ export default function AlertarPage() {
                 <select
                   id="comuna-form-select"
                   value={comuna}
+                  disabled={!selectedRegion}
                   onChange={(e) => setComuna(e.target.value)}
-                  className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base font-semibold focus:ring-2 focus:ring-red-500 min-h-[48px]"
+                  className={cn(FIELD_CLASS, 'font-semibold')}
                 >
+                  <option value="">
+                    {selectedRegion ? 'Selecciona la comuna' : 'Primero elige la región'}
+                  </option>
                   {comunasOptions.map((c) => (
                     <option key={c} value={c}>
                       {c}
                     </option>
                   ))}
                 </select>
+                {errors.comuna && (
+                  <p className="text-xs text-red-600 font-bold mt-1">{errors.comuna}</p>
+                )}
               </div>
             </div>
 
@@ -364,7 +365,7 @@ export default function AlertarPage() {
                 value={lastSeenLocation}
                 onChange={(e) => setLastSeenLocation(e.target.value)}
                 placeholder="Ej. Plaza de Armas, salida Metro Cal y Canto (NO pongas dirección particular)"
-                className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base focus:ring-2 focus:ring-red-500 min-h-[48px]"
+                className={FIELD_CLASS}
               />
               <p className="text-xs text-slate-500 mt-1">
                 🛡️ Regla de seguridad: Por protección contra acoso o extorsiones, solo incluye referencias públicas de la zona.
@@ -383,7 +384,7 @@ export default function AlertarPage() {
                 type="datetime-local"
                 value={lastSeenDate}
                 onChange={(e) => setLastSeenDate(e.target.value)}
-                className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base font-semibold focus:ring-2 focus:ring-red-500 min-h-[48px]"
+                className={cn(FIELD_CLASS, 'font-semibold')}
               />
             </div>
           </div>
@@ -406,7 +407,7 @@ export default function AlertarPage() {
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
                 placeholder="Ej. +56 9 8765 4321"
-                className="w-full p-3.5 bg-white border-2 border-slate-300 rounded-xl text-base font-bold focus:ring-2 focus:ring-emerald-500 min-h-[48px]"
+                className={cn(FIELD_CLASS, 'font-bold focus:ring-emerald-500')}
               />
               <p className="text-xs text-slate-500 mt-1">
                 🔒 Tu número NO será público en internet. Solo se facilitará el enlace directo de WhatsApp a personas que pulsen &quot;Lo he visto&quot;.

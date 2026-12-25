@@ -1,8 +1,11 @@
+import { DEV_TURNSTILE_TOKEN, TURNSTILE_TEST_KEY_PREFIX } from '@/lib/config/rules';
+import { isMissingOrExample } from '@/lib/config/placeholders.mjs';
+import { errorMessage } from './errors';
+
 /**
  * Verificación en el servidor de tokens de Cloudflare Turnstile (fail-closed en producción)
  */
 
-const CLOUDFLARE_TEST_SECRET_PREFIX = '1x00000000';
 
 export async function verifyTurnstileToken(
   token: string,
@@ -16,18 +19,18 @@ export async function verifyTurnstileToken(
   const isProd = process.env.NODE_ENV === 'production';
 
   // Fail-closed en producción si falta la clave secreta real
-  if (!secretKey || secretKey === 'tu-turnstile-secret-key') {
+  if (!secretKey || isMissingOrExample(secretKey)) {
     if (isProd) {
       console.error('TURNSTILE_SECRET_KEY no configurada en producción.');
       return { success: false, errorCodes: ['missing-input-secret'] };
     }
-    return token === 'dev-turnstile-token'
+    return token === DEV_TURNSTILE_TOKEN
       ? { success: true }
       : { success: false, errorCodes: ['invalid-dev-token'] };
   }
 
   // En desarrollo/pruebas, las claves oficiales de prueba de Cloudflare solo se aceptan fuera de producción
-  if (secretKey.startsWith(CLOUDFLARE_TEST_SECRET_PREFIX)) {
+  if (secretKey.startsWith(TURNSTILE_TEST_KEY_PREFIX)) {
     if (isProd) {
       console.error('Clave de prueba de Turnstile detectada en producción.');
       return { success: false, errorCodes: ['test-secret-in-production'] };
@@ -61,7 +64,7 @@ export async function verifyTurnstileToken(
       errorCodes: data['error-codes'],
     };
   } catch (error) {
-    console.error('Error al validar Turnstile con Cloudflare:', error instanceof Error ? error.message : 'unknown');
+    console.error('Error al validar Turnstile con Cloudflare:', errorMessage(error));
     return { success: false, errorCodes: ['verification-failed'] };
   }
 }

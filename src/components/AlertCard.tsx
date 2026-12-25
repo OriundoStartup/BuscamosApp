@@ -6,45 +6,18 @@ import Image from 'next/image';
 import { MapPin, Clock, Share2, MessageCircle, AlertCircle, ShieldAlert } from 'lucide-react';
 import { MissingAlertPublic } from '@/lib/types/database';
 import { timeAgo } from '@/lib/utils/date';
-import ReportModal from './ReportModal';
-import ContactModal from './ContactModal';
+import { PLACEHOLDER_PHOTO } from '@/lib/config/rules';
+import { alertPath, shareAlert } from '@/lib/utils/alert-links';
+import AlertModals, { type AlertModal } from './AlertModals';
 
 interface AlertCardProps {
   alert: MissingAlertPublic;
 }
 
 export default function AlertCard({ alert }: AlertCardProps) {
-  const [isReportOpen, setIsReportOpen] = useState(false);
-  const [isContactOpen, setIsContactOpen] = useState(false);
+  const [openModal, setOpenModal] = useState<AlertModal>(null);
 
-  const photoSrc = alert.photo_url || '/placeholder-avatar.svg';
-
-  const handleShare = async () => {
-    const siteUrl = window.location.origin;
-    const alertUrl = `${siteUrl}/alerta/${alert.id}`;
-    const shareText = `🚨 URGENTE: Se busca a ${alert.full_name} (${alert.age} años) extraviado/a en ${alert.comuna}. Si tienes información ingresa aquí:`;
-
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `Alerta: Se busca a ${alert.full_name}`,
-          text: shareText,
-          url: alertUrl,
-        });
-      } catch {
-        // Usuario canceló compartir
-      }
-    } else {
-      const whatsappUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(
-        `${shareText} ${alertUrl}`
-      )}`;
-      window.open(whatsappUrl, '_blank', 'noopener,noreferrer');
-    }
-  };
-
-  const handleContact = () => {
-    setIsContactOpen(true);
-  };
+  const photoSrc = alert.photo_url || PLACEHOLDER_PHOTO;
 
   return (
     <article
@@ -121,7 +94,7 @@ export default function AlertCard({ alert }: AlertCardProps) {
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={handleContact}
+              onClick={() => setOpenModal('contact')}
               className="flex items-center justify-center gap-1.5 py-3 px-2 bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold rounded-xl shadow-sm text-sm min-h-[48px] transition-colors focus:ring-4 focus:ring-emerald-300"
             >
               <MessageCircle className="w-4 h-4" />
@@ -130,7 +103,7 @@ export default function AlertCard({ alert }: AlertCardProps) {
 
             <button
               type="button"
-              onClick={handleShare}
+              onClick={() => shareAlert(alert)}
               className="flex items-center justify-center gap-1.5 py-3 px-2 bg-slate-900 hover:bg-slate-800 text-white font-extrabold rounded-xl shadow-sm text-sm min-h-[48px] transition-colors focus:ring-4 focus:ring-slate-400"
             >
               <Share2 className="w-4 h-4 text-yellow-400" />
@@ -140,7 +113,7 @@ export default function AlertCard({ alert }: AlertCardProps) {
 
           <div className="flex items-center justify-between pt-1 text-xs">
             <Link
-              href={`/alerta/${alert.id}`}
+              href={alertPath(alert.id)}
               className="font-bold text-blue-700 hover:underline p-1 min-h-[48px] flex items-center"
             >
               Ver ficha completa →
@@ -148,7 +121,7 @@ export default function AlertCard({ alert }: AlertCardProps) {
 
             <button
               type="button"
-              onClick={() => setIsReportOpen(true)}
+              onClick={() => setOpenModal('report')}
               className="text-slate-600 hover:text-red-600 p-1 min-h-[48px] flex items-center gap-1"
             >
               <ShieldAlert className="w-3.5 h-3.5" />
@@ -158,20 +131,7 @@ export default function AlertCard({ alert }: AlertCardProps) {
         </div>
       </div>
 
-      <ContactModal
-        isOpen={isContactOpen}
-        onClose={() => setIsContactOpen(false)}
-        alertId={alert.id}
-        targetName={alert.full_name}
-      />
-
-      <ReportModal
-        isOpen={isReportOpen}
-        onClose={() => setIsReportOpen(false)}
-        targetType="missing_alert"
-        targetId={alert.id}
-        targetName={alert.full_name}
-      />
+      <AlertModals alert={alert} open={openModal} onClose={() => setOpenModal(null)} />
     </article>
   );
 }

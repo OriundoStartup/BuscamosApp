@@ -2,16 +2,16 @@ import React from 'react';
 import type { Metadata } from 'next';
 import { getAdminClient } from '@/lib/supabase/admin';
 import { SITE_CONFIG, isAdminSupabaseConfigured } from '@/lib/config/site';
+import { isUuid } from '@/lib/utils/uuid';
 import AlertDetailClient from '@/components/AlertDetailClient';
-
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function generateMetadata({
   params,
 }: {
-  params: { id: string };
+  params: Promise<{ id: string }>;
 }): Promise<Metadata> {
-  if (!UUID_REGEX.test(params.id) || !isAdminSupabaseConfigured()) {
+  const { id } = await params;
+  if (!isUuid(id) || !isAdminSupabaseConfigured()) {
     return {
       title: `Alerta de búsqueda | ${SITE_CONFIG.appName}`,
     };
@@ -22,7 +22,7 @@ export async function generateMetadata({
     const { data } = await admin
       .from('missing_alerts_public')
       .select('full_name, age, comuna, region, photo_url, status')
-      .eq('id', params.id)
+      .eq('id', id)
       .single();
 
     if (!data) {
@@ -53,6 +53,7 @@ export async function generateMetadata({
   }
 }
 
-export default function AlertDetailPage({ params }: { params: { id: string } }) {
-  return <AlertDetailClient alertId={params.id} />;
+export default async function AlertDetailPage({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  return <AlertDetailClient alertId={id} />;
 }

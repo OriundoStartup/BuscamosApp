@@ -3,9 +3,12 @@ import { z } from 'zod';
 import { createServerSupabaseClient } from '@/lib/supabase/server';
 import { broadcastAlertsUpdate, getAdminClient } from '@/lib/supabase/admin';
 import { isAdminSupabaseConfigured, isPublicSupabaseConfigured } from '@/lib/config/site';
+import { REPORT_TARGET_TABLES } from '@/lib/config/rules';
+import { errorMessage } from '@/lib/utils/errors';
+import type { ReportTargetType } from '@/lib/types/database';
 
 const moderationActionSchema = z.object({
-  reportId: z.string().uuid('ID de denuncia inválido'),
+  reportId: z.guid('ID de denuncia inválido'),
   action: z.enum(['hide', 'dismiss']),
 });
 
@@ -17,7 +20,7 @@ async function requireModerator(): Promise<
     return { error: NextResponse.json({ error: 'Supabase no está configurado.' }, { status: 503 }) };
   }
 
-  const supabase = createServerSupabaseClient();
+  const supabase = await createServerSupabaseClient();
   const {
     data: { user },
     error: authError,
@@ -72,7 +75,7 @@ export async function PATCH(request: NextRequest) {
 
     if (!parsed.success) {
       return NextResponse.json(
-        { error: 'Solicitud de moderación inválida', details: parsed.error.flatten().fieldErrors },
+        { error: 'Solicitud de moderación inválida', details: z.flattenError(parsed.error).fieldErrors },
         { status: 400 }
       );
     }
@@ -90,9 +93,8 @@ export async function PATCH(request: NextRequest) {
     }
 
     if (action === 'hide') {
-      const targetTable = report.target_type === 'missing_alert' ? 'missing_alerts' : 'found_reports';
       const { error: hideError } = await auth.admin
-        .from(targetTable)
+        .from(REPORT_TARGET_TABLES[report.target_type as ReportTargetType])
         .update({ is_hidden: true })
         .eq('id', report.target_id);
 
@@ -127,7 +129,7 @@ export async function PATCH(request: NextRequest) {
       message: 'Denuncia desestimada.',
     });
   } catch (err) {
-    console.error('Error en PATCH /api/moderation:', err instanceof Error ? err.message : 'unknown');
+    console.error('Error en PATCH /api/moderation:', errorMessage(err));
     return NextResponse.json({ error: 'Error del servidor.' }, { status: 500 });
   }
 }

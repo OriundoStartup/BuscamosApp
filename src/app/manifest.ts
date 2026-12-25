@@ -1,8 +1,9 @@
 import { MetadataRoute } from 'next';
+import { SITE_CONFIG } from '@/lib/config/site';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Red de Búsqueda Ciudadana – Adultos Mayores',
+    name: `${SITE_CONFIG.appName} – Adultos Mayores`,
     short_name: 'Búsqueda Mayores',
     description: 'Plataforma comunitaria de respuesta rápida para extravíos de personas mayores en Chile.',
     start_url: '/',

@@ -2,12 +2,12 @@ import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { cookies } from 'next/headers';
 import { isPublicSupabaseConfigured } from '@/lib/config/site';
 
-export function createServerSupabaseClient() {
+export async function createServerSupabaseClient() {
   if (!isPublicSupabaseConfigured()) {
     throw new Error('Supabase no está configurado en el servidor (NEXT_PUBLIC_SUPABASE_URL / NEXT_PUBLIC_SUPABASE_ANON_KEY).');
   }
 
-  const cookieStore = cookies();
+  const cookieStore = await cookies();
 
   return createServerClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL!,

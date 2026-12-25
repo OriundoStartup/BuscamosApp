@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Users, AlertCircle, Compass, Menu, X, ShieldAlert } from 'lucide-react';
+import { SITE_CONFIG } from '@/lib/config/site';
 import { cn } from '@/lib/utils/cn';
 
 export default function Header() {
@@ -30,10 +31,10 @@ export default function Header() {
           </div>
           <div>
             <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-white leading-tight">
-              Red de Búsqueda Ciudadana
+              {SITE_CONFIG.appName}
             </h1>
             <p className="text-xs text-slate-300 font-medium">
-              Adultos Mayores · Iniciativa Gratuita
+              {SITE_CONFIG.appSubtitle}
             </p>
           </div>
         </Link>

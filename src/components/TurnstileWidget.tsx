@@ -2,6 +2,9 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import { ShieldCheck, RefreshCw, AlertCircle } from 'lucide-react';
+import { DEV_TURNSTILE_TOKEN, TURNSTILE_TEST_KEY_PREFIX } from '@/lib/config/rules';
+import { isMissingOrExample } from '@/lib/config/placeholders.mjs';
+import { SITE_CONFIG } from '@/lib/config/site';
 
 interface TurnstileWidgetProps {
   onVerify: (token: string) => void;
@@ -26,8 +29,6 @@ declare global {
   }
 }
 
-const CLOUDFLARE_TEST_SITEKEY_PREFIX = '1x00000000';
-
 export default function TurnstileWidget({ onVerify, onError }: TurnstileWidgetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const widgetIdRef = useRef<string | null>(null);
@@ -40,31 +41,26 @@ export default function TurnstileWidget({ onVerify, onError }: TurnstileWidgetPr
   onVerifyRef.current = onVerify;
   onErrorRef.current = onError;
 
-  const siteKey = process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '';
+  const siteKey = SITE_CONFIG.turnstileSiteKey;
   const isProd = process.env.NODE_ENV === 'production';
 
   useEffect(() => {
-    if (!siteKey || siteKey === 'tu-turnstile-site-key') {
-      if (isProd) {
-        setConfigError('Verificación de seguridad no configurada en el servidor.');
-        onErrorRef.current?.();
-        return;
-      }
+    const isUnconfigured = isMissingOrExample(siteKey);
+
+    // En desarrollo, sin clave real no se llama a Cloudflare
+    if (!isProd && (isUnconfigured || siteKey.startsWith(TURNSTILE_TEST_KEY_PREFIX))) {
       const timer = setTimeout(() => {
-        setTokenReceived('dev-turnstile-token');
-        onVerifyRef.current('dev-turnstile-token');
+        setTokenReceived(DEV_TURNSTILE_TOKEN);
+        onVerifyRef.current(DEV_TURNSTILE_TOKEN);
         setIsLoaded(true);
       }, 200);
       return () => clearTimeout(timer);
     }
 
-    if (siteKey.startsWith(CLOUDFLARE_TEST_SITEKEY_PREFIX) && !isProd) {
-      const timer = setTimeout(() => {
-        setTokenReceived('dev-turnstile-token');
-        onVerifyRef.current('dev-turnstile-token');
-        setIsLoaded(true);
-      }, 200);
-      return () => clearTimeout(timer);
+    if (isUnconfigured) {
+      setConfigError('Verificación de seguridad no configurada en el servidor.');
+      onErrorRef.current?.();
+      return;
     }
 
     const scriptId = 'cf-turnstile-script';

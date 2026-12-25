@@ -63,7 +63,7 @@ export function getClientIp(headers: Headers): string {
   return 'unknown';
 }
 
-// Rate Limiter en memoria (nota: en Vercel Serverless es por instancia; migrar a Upstash Redis en alta escala)
+// Límite en memoria, por instancia. Es el respaldo de src/lib/api/rate-limit.ts cuando no hay Upstash.
 interface RateLimitRecord {
   count: number;
   resetAt: number;

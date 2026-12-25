@@ -1,0 +1,3 @@
+# next fija postcss 8.4.31, que tiene vulnerabilidades conocidas; se fuerza una versión corregida.
+overrides:
+  'next>postcss': ^8.5.35

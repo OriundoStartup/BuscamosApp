@@ -10,7 +10,6 @@ import {
   MessageCircle,
   CheckCircle2,
   AlertTriangle,
-  ArrowLeft,
   Key,
   Copy,
   Check,
@@ -19,8 +18,11 @@ import {
 } from 'lucide-react';
 import { MissingAlertPublic } from '@/lib/types/database';
 import { timeAgo, formatDateTimeChile } from '@/lib/utils/date';
-import ReportModal from '@/components/ReportModal';
-import ContactModal from '@/components/ContactModal';
+import { errorMessage } from '@/lib/utils/errors';
+import { manageAlertPath, manageTokenKey, shareAlert } from '@/lib/utils/alert-links';
+import { PLACEHOLDER_PHOTO } from '@/lib/config/rules';
+import AlertModals, { type AlertModal } from '@/components/AlertModals';
+import BackLink from '@/components/ui/BackLink';
 
 interface AlertDetailClientProps {
   alertId: string;
@@ -35,8 +37,7 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
   const [isUpdatingStatus, setIsUpdatingStatus] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [isReportOpen, setIsReportOpen] = useState(false);
-  const [isContactOpen, setIsContactOpen] = useState(false);
+  const [openModal, setOpenModal] = useState<AlertModal>(null);
 
   // Lee token secreto desde el fragmento URL (#token=...) o localStorage para no filtrarlo al servidor/logs/Referer
   useEffect(() => {
@@ -48,7 +49,7 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
     if (tokenFromHash) {
       setManageToken(tokenFromHash);
       try {
-        localStorage.setItem(`manage_token_${alertId}`, tokenFromHash);
+        localStorage.setItem(manageTokenKey(alertId), tokenFromHash);
       } catch {
         // Ignorar si localStorage no está disponible
       }
@@ -56,7 +57,7 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
     }
 
     try {
-      const stored = localStorage.getItem(`manage_token_${alertId}`);
+      const stored = localStorage.getItem(manageTokenKey(alertId));
       if (stored) {
         setManageToken(stored);
       }
@@ -88,34 +89,6 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
   useEffect(() => {
     if (alertId) fetchAlert();
   }, [alertId, fetchAlert]);
-
-  const handleShare = async () => {
-    if (!alert) return;
-    const publicUrl = `${window.location.origin}/alerta/${alert.id}`;
-    const text = `🚨 URGENTE: Se busca a ${alert.full_name} (${alert.age} años) en ${alert.comuna}. Por favor comparte o avisa si lo has visto:`;
-
-    if (navigator.share) {
-      try {
-        await navigator.share({
-          title: `Alerta: ${alert.full_name}`,
-          text,
-          url: publicUrl,
-        });
-      } catch {
-        // Usuario canceló
-      }
-    } else {
-      const waUrl = `https://api.whatsapp.com/send?text=${encodeURIComponent(
-        `${text} ${publicUrl}`
-      )}`;
-      window.open(waUrl, '_blank', 'noopener,noreferrer');
-    }
-  };
-
-  const handleContact = () => {
-    if (!alert) return;
-    setIsContactOpen(true);
-  };
 
   const handleUpdateStatus = async (newStatus: 'found' | 'closed') => {
     if (!manageToken) return;
@@ -150,14 +123,14 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
       }
       if (newStatus === 'closed') {
         try {
-          localStorage.removeItem(`manage_token_${alertId}`);
+          localStorage.removeItem(manageTokenKey(alertId));
         } catch {
           // Ignorar errores de almacenamiento
         }
         setManageToken(null);
       }
     } catch (err: unknown) {
-      setStatusMessage(`Error: ${err instanceof Error ? err.message : 'No se pudo actualizar'}`);
+      setStatusMessage(`Error: ${errorMessage(err, 'No se pudo actualizar')}`);
     } finally {
       setIsUpdatingStatus(false);
     }
@@ -165,7 +138,7 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
 
   const copySecretLink = async () => {
     if (!manageToken) return;
-    const url = `${window.location.origin}/alerta/${alertId}#token=${encodeURIComponent(manageToken)}`;
+    const url = `${window.location.origin}${manageAlertPath(alertId, manageToken)}`;
     await navigator.clipboard.writeText(url);
     setCopiedLink(true);
     setTimeout(() => setCopiedLink(false), 3000);
@@ -200,17 +173,11 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
 
   const isFound = alert.status === 'found';
   const isClosed = alert.status === 'closed';
-  const photoSrc = alert.photo_url || '/placeholder-avatar.svg';
+  const photoSrc = alert.photo_url || PLACEHOLDER_PHOTO;
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
-      <Link
-        href="/"
-        className="inline-flex items-center gap-2 text-slate-700 font-bold hover:text-slate-950 min-h-[48px]"
-      >
-        <ArrowLeft className="w-5 h-5" />
-        <span>Volver a todas las alertas</span>
-      </Link>
+      <BackLink label="Volver a todas las alertas" />
 
       <div className="bg-white rounded-3xl shadow-xl border-2 border-slate-200 overflow-hidden">
         <div
@@ -309,7 +276,7 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
             <div className="space-y-3 pt-4">
               <button
                 type="button"
-                onClick={handleContact}
+                onClick={() => setOpenModal('contact')}
                 className="w-full py-4 px-6 bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xl rounded-2xl shadow-lg flex items-center justify-center gap-3 transition-all min-h-[64px] focus:ring-4 focus:ring-emerald-300"
               >
                 <MessageCircle className="w-6 h-6" />
@@ -318,7 +285,7 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
 
               <button
                 type="button"
-                onClick={handleShare}
+                onClick={() => shareAlert(alert)}
                 className="w-full py-4 px-6 bg-slate-900 hover:bg-slate-800 text-white font-black text-lg rounded-2xl shadow-md flex items-center justify-center gap-3 transition-all min-h-[56px] focus:ring-4 focus:ring-slate-400"
               >
                 <Share2 className="w-5 h-5 text-yellow-400" />
@@ -382,7 +349,7 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
           <div className="pt-4 border-t border-slate-100 flex items-center justify-end">
             <button
               type="button"
-              onClick={() => setIsReportOpen(true)}
+              onClick={() => setOpenModal('report')}
               className="text-xs text-slate-600 hover:text-red-600 flex items-center gap-1.5 p-2 min-h-[48px]"
             >
               <ShieldAlert className="w-4 h-4" />
@@ -392,20 +359,7 @@ export default function AlertDetailClient({ alertId }: AlertDetailClientProps) {
         </div>
       </div>
 
-      <ContactModal
-        isOpen={isContactOpen}
-        onClose={() => setIsContactOpen(false)}
-        alertId={alert.id}
-        targetName={alert.full_name}
-      />
-
-      <ReportModal
-        isOpen={isReportOpen}
-        onClose={() => setIsReportOpen(false)}
-        targetType="missing_alert"
-        targetId={alert.id}
-        targetName={alert.full_name}
-      />
+      <AlertModals alert={alert} open={openModal} onClose={() => setOpenModal(null)} />
     </div>
   );
 }

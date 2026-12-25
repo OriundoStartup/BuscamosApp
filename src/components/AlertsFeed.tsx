@@ -4,6 +4,8 @@ import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { isPublicSupabaseConfigured } from '@/lib/config/site';
 import { MissingAlertPublic } from '@/lib/types/database';
+import { ALERTS_CHANNEL, ALERT_EVENTS } from '@/lib/config/rules';
+import { errorMessage } from '@/lib/utils/errors';
 import { ALL_COMUNAS } from '@/lib/utils/chilean-data';
 import AlertCard from './AlertCard';
 import { Search, Filter, RefreshCw, AlertCircle, Inbox } from 'lucide-react';
@@ -45,18 +47,15 @@ export default function AlertsFeed() {
     // Suscripción a canal Broadcast (sin exponer columnas privadas de postgres_changes)
     try {
       const supabase = createClient();
-      const channel = supabase
-        .channel('alerts_updates')
-        .on('broadcast', { event: 'alert_created' }, () => fetchAlerts())
-        .on('broadcast', { event: 'alert_updated' }, () => fetchAlerts())
-        .on('broadcast', { event: 'alert_hidden' }, () => fetchAlerts())
-        .subscribe();
+      const channel = supabase.channel(ALERTS_CHANNEL);
+      ALERT_EVENTS.forEach((event) => channel.on('broadcast', { event }, () => fetchAlerts()));
+      channel.subscribe();
 
       return () => {
         supabase.removeChannel(channel);
       };
     } catch (e) {
-      console.warn('Realtime no disponible:', e instanceof Error ? e.message : 'unknown');
+      console.warn('Realtime no disponible:', errorMessage(e));
     }
   }, [fetchAlerts]);
 

@@ -3,15 +3,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ShieldAlert, Users, Compass, ArrowRight, RefreshCw, CheckCircle, AlertCircle } from 'lucide-react';
-import { MissingAlertPublic, FoundReport } from '@/lib/types/database';
+import type { MatchPair } from '@/lib/types/database';
+import { alertPath } from '@/lib/utils/alert-links';
 import { timeAgo } from '@/lib/utils/date';
-
-interface MatchPair {
-  alert: MissingAlertPublic;
-  report: FoundReport;
-  score: number;
-  reason: string;
-}
 
 export default function CoincidenciasPage() {
   const [matches, setMatches] = useState<MatchPair[]>([]);
@@ -119,7 +113,7 @@ export default function CoincidenciasPage() {
                     {item.alert.physical_description}
                   </p>
                   <Link
-                    href={`/alerta/${item.alert.id}`}
+                    href={alertPath(item.alert.id)}
                     className="inline-flex items-center gap-1 text-xs font-bold text-red-700 hover:underline pt-1 min-h-[48px]"
                   >
                     <span>Ver ficha familiar</span>

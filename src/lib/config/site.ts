@@ -1,3 +1,5 @@
+import { isMissingOrExample } from './placeholders.mjs';
+
 /**
  * Configuración centralizada de la aplicación (sin nombres, correos ni credenciales hardcodeadas).
  * Permite migrar fácilmente de persona natural a organización cambiando solo variables de entorno.
@@ -15,37 +17,30 @@ export const SITE_CONFIG = {
 } as const;
 
 export const ALLOWED_IMAGE_MIME_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
-export const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+export type ImageMimeType = (typeof ALLOWED_IMAGE_MIME_TYPES)[number];
+export const MAX_IMAGE_MB = 5;
+export const MAX_IMAGE_BYTES = MAX_IMAGE_MB * 1024 * 1024;
 
 export function isSupabaseUrlConfigured(url: string | undefined): boolean {
-  if (!url) return false;
+  if (!url || isMissingOrExample(url)) return false;
   try {
-    const parsed = new URL(url);
-    return (
-      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
-      !parsed.hostname.includes('placeholder')
-    );
+    const { protocol } = new URL(url);
+    return protocol === 'https:' || protocol === 'http:';
   } catch {
     return false;
   }
 }
 
 export function isPublicSupabaseConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
   return (
-    isSupabaseUrlConfigured(url) &&
-    Boolean(anonKey) &&
-    !anonKey!.includes('placeholder')
+    isSupabaseUrlConfigured(process.env.NEXT_PUBLIC_SUPABASE_URL) &&
+    !isMissingOrExample(process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)
   );
 }
 
 export function isAdminSupabaseConfigured(): boolean {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
   return (
-    isSupabaseUrlConfigured(url) &&
-    Boolean(serviceKey) &&
-    !serviceKey!.includes('placeholder')
+    isSupabaseUrlConfigured(process.env.NEXT_PUBLIC_SUPABASE_URL) &&
+    !isMissingOrExample(process.env.SUPABASE_SERVICE_ROLE_KEY)
   );
 }

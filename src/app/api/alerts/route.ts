@@ -1,23 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createAlertSchema } from '@/lib/validations/alert';
-import { verifyTurnstileToken } from '@/lib/utils/turnstile';
-import {
-  checkRateLimit,
-  generateManageToken,
-  getClientIp,
-  hashManageToken,
-  isRequestTooLarge,
-} from '@/lib/utils/security';
-import {
-  broadcastAlertsUpdate,
-  getAdminClient,
-  isAllowedPhotoUrl,
-  uploadImageToStorage,
-} from '@/lib/supabase/admin';
-import { isAdminSupabaseConfigured, isPublicSupabaseConfigured } from '@/lib/config/site';
+import { generateManageToken, hashManageToken } from '@/lib/utils/security';
+import { errorMessage } from '@/lib/utils/errors';
+import { broadcastAlertsUpdate, getAdminClient } from '@/lib/supabase/admin';
+import { isPublicSupabaseConfigured } from '@/lib/config/site';
+import { MAX_BODY_BYTES, RATE_LIMITS } from '@/lib/config/rules';
+import { guardPublicForm, resolvePhotoUrl } from '@/lib/api/public-form';
 import { createClient as createPublicClient } from '@supabase/supabase-js';
-
-const MAX_JSON_BODY_BYTES = 8 * 1024 * 1024; // ~8 MB (permite foto base64 de hasta 5 MB)
 
 /**
  * GET /api/alerts: Listado público sanitizado de alertas activas usando clave anónima (defensa en profundidad)
@@ -62,7 +51,7 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({ alerts: data || [] });
   } catch (error) {
-    console.error('Error en GET /api/alerts:', error instanceof Error ? error.message : 'unknown');
+    console.error('Error en GET /api/alerts:', errorMessage(error));
     return NextResponse.json(
       { error: 'Error inesperado al consultar alertas.' },
       { status: 500 }
@@ -72,70 +61,20 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
-    const ip = getClientIp(request.headers);
-    const rateLimit = checkRateLimit(`create_alert_${ip}`, 5, 3600);
-    if (!rateLimit.success) {
-      return NextResponse.json(
-        { error: 'Demasiadas solicitudes desde esta conexión. Por favor espera antes de intentar nuevamente.' },
-        { status: 429 }
-      );
-    }
+    const form = await guardPublicForm(request, {
+      schema: createAlertSchema,
+      rateLimit: RATE_LIMITS.createAlert,
+      maxBytes: MAX_BODY_BYTES.withPhoto,
+      messages: {
+        rateLimited: 'Demasiadas solicitudes desde esta conexión. Por favor espera antes de intentar nuevamente.',
+        invalid: 'Datos del formulario inválidos',
+      },
+    });
+    if (form.response) return form.response;
+    const data = form.data;
 
-    if (isRequestTooLarge(request.headers, MAX_JSON_BODY_BYTES)) {
-      return NextResponse.json(
-        { error: 'La solicitud supera el tamaño máximo permitido.' },
-        { status: 413 }
-      );
-    }
-
-    const body = await request.json();
-    const validationResult = createAlertSchema.safeParse(body);
-
-    if (!validationResult.success) {
-      return NextResponse.json(
-        { error: 'Datos del formulario inválidos', details: validationResult.error.flatten().fieldErrors },
-        { status: 400 }
-      );
-    }
-
-    const data = validationResult.data;
-
-    const turnstileResult = await verifyTurnstileToken(data.turnstileToken, ip);
-    if (!turnstileResult.success) {
-      return NextResponse.json(
-        { error: 'Verificación de seguridad fallida. Por favor recarga e intenta de nuevo.' },
-        { status: 403 }
-      );
-    }
-
-    if (!isAdminSupabaseConfigured()) {
-      return NextResponse.json(
-        { error: 'El servidor no tiene configurada la conexión a la base de datos.' },
-        { status: 503 }
-      );
-    }
-
-    // Procesar fotografía sin fallback falso y bloqueando URLs externas (anti IP-logging)
-    let finalPhotoUrl = '';
-    if (data.photoBase64) {
-      try {
-        finalPhotoUrl = await uploadImageToStorage(data.photoBase64);
-      } catch (storageErr) {
-        console.error('Error al subir foto:', storageErr instanceof Error ? storageErr.message : 'unknown');
-        return NextResponse.json(
-          { error: storageErr instanceof Error ? storageErr.message : 'No se pudo subir la fotografía. Reintenta.' },
-          { status: 400 }
-        );
-      }
-    } else if (data.photoUrl) {
-      if (!isAllowedPhotoUrl(data.photoUrl)) {
-        return NextResponse.json(
-          { error: 'URL de fotografía no permitida. Sube la foto directamente desde el formulario.' },
-          { status: 400 }
-        );
-      }
-      finalPhotoUrl = data.photoUrl;
-    }
+    const photo = await resolvePhotoUrl(data);
+    if (photo.response) return photo.response;
 
     const rawManageToken = generateManageToken();
     const tokenHash = hashManageToken(rawManageToken);
@@ -156,7 +95,7 @@ export async function POST(request: NextRequest) {
         lat: data.lat ?? null,
         lng: data.lng ?? null,
         last_seen_date: new Date(data.lastSeenDate).toISOString(),
-        photo_url: finalPhotoUrl,
+        photo_url: photo.data ?? '',
         contact_phone: data.contactPhone,
         manage_token_hash: tokenHash,
         status: 'active',
@@ -185,7 +124,7 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
-    console.error('Error en POST /api/alerts:', error instanceof Error ? error.message : 'unknown');
+    console.error('Error en POST /api/alerts:', errorMessage(error));
     return NextResponse.json(
       { error: 'Ocurrió un error inesperado al procesar la alerta' },
       { status: 500 }

@@ -2,15 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { getAdminClient } from '@/lib/supabase/admin';
 import { buildWhatsAppLink } from '@/lib/utils/phone';
-import { checkRateLimit, getClientIp } from '@/lib/utils/security';
-import { verifyTurnstileToken } from '@/lib/utils/turnstile';
-import { isAdminSupabaseConfigured } from '@/lib/config/site';
+import { errorMessage } from '@/lib/utils/errors';
+import { isUuid } from '@/lib/utils/uuid';
+import { SITE_CONFIG } from '@/lib/config/site';
+import { MAX_BODY_BYTES, RATE_LIMITS } from '@/lib/config/rules';
+import { guardPublicForm, jsonError } from '@/lib/api/public-form';
+import { turnstileField } from '@/lib/validations/common';
 
-const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-const contactRequestSchema = z.object({
-  turnstileToken: z.string().min(1, 'Verificación de seguridad requerida'),
-});
+const contactRequestSchema = z.object(turnstileField);
 
 /**
  * GET deshabilitado: evita scraping automatizado de números telefónicos y prefetching de enlaces.
@@ -27,46 +26,22 @@ export async function GET() {
  */
 export async function POST(
   request: NextRequest,
-  { params }: { params: { id: string } }
+  { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const alertId = params.id;
-    if (!UUID_REGEX.test(alertId)) {
-      return NextResponse.json({ error: 'ID de alerta inválido' }, { status: 400 });
-    }
+    const { id: alertId } = await params;
+    if (!isUuid(alertId)) return jsonError('ID de alerta inválido', 400);
 
-    const ip = getClientIp(request.headers);
-    const rateLimit = checkRateLimit(`contact_${ip}`, 10, 300);
-    if (!rateLimit.success) {
-      return NextResponse.json(
-        { error: 'Demasiadas consultas de contacto. Por favor aguarda unos minutos.' },
-        { status: 429 }
-      );
-    }
-
-    const body = await request.json();
-    const parsed = contactRequestSchema.safeParse(body);
-    if (!parsed.success) {
-      return NextResponse.json(
-        { error: 'Completa la verificación de seguridad para contactar.' },
-        { status: 400 }
-      );
-    }
-
-    const turnstile = await verifyTurnstileToken(parsed.data.turnstileToken, ip);
-    if (!turnstile.success) {
-      return NextResponse.json(
-        { error: 'Verificación de seguridad fallida.' },
-        { status: 403 }
-      );
-    }
-
-    if (!isAdminSupabaseConfigured()) {
-      return NextResponse.json(
-        { error: 'Servicio de contacto no disponible' },
-        { status: 503 }
-      );
-    }
+    const form = await guardPublicForm(request, {
+      schema: contactRequestSchema,
+      rateLimit: RATE_LIMITS.contact,
+      maxBytes: MAX_BODY_BYTES.textOnly,
+      messages: {
+        rateLimited: 'Demasiadas consultas de contacto. Por favor aguarda unos minutos.',
+        invalid: 'Completa la verificación de seguridad para contactar.',
+      },
+    });
+    if (form.response) return form.response;
 
     const admin = getAdminClient();
     const { data, error } = await admin
@@ -84,7 +59,7 @@ export async function POST(
       );
     }
 
-    const message = `Hola, me comunico respecto a la alerta de búsqueda de ${data.full_name} publicada en la Red de Búsqueda Ciudadana. Tengo información que podría ser de ayuda.`;
+    const message = `Hola, me comunico respecto a la alerta de búsqueda de ${data.full_name} publicada en la ${SITE_CONFIG.appName}. Tengo información que podría ser de ayuda.`;
     const whatsappUrl = buildWhatsAppLink(data.contact_phone, message);
 
     return NextResponse.json(
@@ -96,7 +71,7 @@ export async function POST(
       { headers: { 'Cache-Control': 'no-store' } }
     );
   } catch (err) {
-    console.error('Error en POST /api/alerts/[id]/contact:', err instanceof Error ? err.message : 'unknown');
+    console.error('Error en POST /api/alerts/[id]/contact:', errorMessage(err));
     return NextResponse.json({ error: 'Error del servidor' }, { status: 500 });
   }
 }
