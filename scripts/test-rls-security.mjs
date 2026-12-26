@@ -128,6 +128,14 @@ function runStaticSqlAudit() {
       !/CREATE\s+OR\s+REPLACE\s+VIEW\s+public\.found_reports_public[\s\S]*?(?:\blat\b|\blng\b)[\s\S]*?FROM\s+public\.found_reports/i.test(sql)
   );
   check(
+    'Vistas sanitizadas usan security_invoker y no conceden acceso a anon/authenticated',
+    ['missing_alerts_public', 'found_reports_public'].every(
+      (view) =>
+        new RegExp(`VIEW\\s+public\\.${view}\\s+WITH\\s*\\(security_invoker\\s*=\\s*true\\)`, 'i').test(sql) &&
+        !new RegExp(`GRANT[^;]*public\\.${view}\\s+TO[^;]*\\b(?:anon|authenticated)\\b`, 'i').test(sql)
+    )
+  );
+  check(
     'found_reports incluye expires_at y anonymized_at para retención',
     /ALTER\s+TABLE\s+public\.found_reports[\s\S]*?ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+expires_at/i.test(sql) &&
       /ALTER\s+TABLE\s+public\.found_reports[\s\S]*?ADD\s+COLUMN\s+IF\s+NOT\s+EXISTS\s+anonymized_at/i.test(sql)
@@ -290,14 +298,24 @@ async function runLivePersistenceAudit() {
       .upload(`rls-test-${Date.now()}.jpg`, Buffer.from('test'), { contentType: 'image/jpeg' });
     check('anon NO puede subir archivos al bucket alert-photos', uploadErr !== null, uploadErr?.message || 'INESPERADO: permitió subida');
 
-    // Verificación funcional: vista pública devuelve la alerta SIN columnas privadas
-    const { data: pubRow, error: pubErr } = await anon
+    // Las vistas sanitizadas no se exponen por la API pública de Supabase
+    for (const view of ['missing_alerts_public', 'found_reports_public']) {
+      const { data: anonRows, error: anonViewErr } = await anon.from(view).select('id').limit(1);
+      check(
+        `anon NO puede leer la vista ${view}`,
+        anonViewErr !== null || !anonRows?.length,
+        anonViewErr?.message || `${anonRows?.length || 0} filas devueltas`
+      );
+    }
+
+    // Verificación funcional: el backend lee la alerta SIN columnas privadas
+    const { data: pubRow, error: pubErr } = await admin
       .from('missing_alerts_public')
       .select('*')
       .eq('id', alertId)
       .single();
     check(
-      'Vista missing_alerts_public legible por anon y sin PII',
+      'Vista missing_alerts_public legible por service_role y sin PII',
       !pubErr &&
         Boolean(pubRow) &&
         !('contact_phone' in pubRow) &&

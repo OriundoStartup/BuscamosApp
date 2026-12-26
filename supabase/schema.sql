@@ -128,11 +128,12 @@ CREATE TRIGGER trigger_missing_alerts_updated_at
 
 -- ==============================================================================
 -- 7. Vistas Públicas Sanitizadas (sin teléfonos, sin medical_notes, sin tokens)
---    Estas vistas corren con los privilegios del propietario (postgres) para que
---    anon/authenticated lean SOLO columnas públicas mientras las tablas base
---    permanecen completamente bloqueadas para acceso directo anónimo.
+--    Solo las lee el backend (service_role), que publica los datos por la API con
+--    límite de peticiones. Con security_invoker aplican los permisos y RLS de quien
+--    consulta, no los del propietario de la vista.
 -- ==============================================================================
-CREATE OR REPLACE VIEW public.missing_alerts_public AS
+CREATE OR REPLACE VIEW public.missing_alerts_public
+WITH (security_invoker = true) AS
 SELECT
     id,
     full_name,
@@ -156,7 +157,8 @@ WHERE is_hidden = false
   AND anonymized_at IS NULL
   AND (status <> 'active' OR expires_at > timezone('utc'::text, now()));
 
-CREATE OR REPLACE VIEW public.found_reports_public AS
+CREATE OR REPLACE VIEW public.found_reports_public
+WITH (security_invoker = true) AS
 SELECT
     id,
     estimated_age,
@@ -196,11 +198,11 @@ GRANT SELECT, UPDATE ON TABLE public.content_reports TO authenticated;
 -- Cada usuario ve y edita su perfil (via RLS), pero nunca la columna `role`
 GRANT SELECT, UPDATE (full_name, phone) ON TABLE public.profiles TO authenticated;
 
--- Vistas públicas sanitizadas: solo SELECT
+-- Vistas sanitizadas: solo lectura y solo desde el backend
 REVOKE ALL ON TABLE public.missing_alerts_public FROM anon, authenticated;
 REVOKE ALL ON TABLE public.found_reports_public FROM anon, authenticated;
-GRANT SELECT ON TABLE public.missing_alerts_public TO anon, authenticated, service_role;
-GRANT SELECT ON TABLE public.found_reports_public TO anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.missing_alerts_public TO service_role;
+GRANT SELECT ON TABLE public.found_reports_public TO service_role;
 
 -- ==============================================================================
 -- 9. Seguridad a Nivel de Fila (RLS - Row Level Security)
