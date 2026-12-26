@@ -5,6 +5,7 @@ import {
   comunaSchema,
   coordinateFields,
   photoFields,
+  regionSchema,
   turnstileField,
 } from './common';
 
@@ -29,10 +30,7 @@ export const createAlertSchema = z.object({
     .min(3, 'Indica una referencia (ej. Frente al Metro, plaza central)')
     .max(200, 'La referencia es demasiado larga (no uses dirección particular exacta)'),
   comuna: comunaSchema,
-  region: z
-    .string({ error: 'La región es obligatoria' })
-    .trim()
-    .min(2, 'Selecciona una región válida'),
+  region: regionSchema,
   lastSeenDate: z
     .string({ error: 'La fecha y hora aproximada es obligatoria' })
     .refine((val) => !isNaN(Date.parse(val)), { error: 'Fecha no válida' }),

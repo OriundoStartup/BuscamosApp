@@ -11,7 +11,7 @@ import { isMissingOrExample } from '@/lib/config/placeholders.mjs';
 import { AGE_LIMITS, EXPIRATION_DAYS, MATCHING } from '@/lib/config/rules';
 import { ALL_COMUNAS, CHILE_REGIONES } from '@/lib/utils/chilean-data';
 import { evaluateMatch } from '@/lib/utils/matching';
-import { comunaSchema } from '@/lib/validations/common';
+import { comunaSchema, regionSchema } from '@/lib/validations/common';
 
 const read = (file: string) => fs.readFileSync(path.resolve(__dirname, '../..', file), 'utf8');
 
@@ -27,6 +27,12 @@ describe('regiones y comunas', () => {
     expect(comunaSchema.safeParse('Chillán Viejo').success).toBe(true);
     expect(comunaSchema.safeParse('').success).toBe(false);
     expect(comunaSchema.safeParse('Otra').success).toBe(false);
+  });
+
+  it('solo acepta nombres oficiales de región', () => {
+    for (const { region } of CHILE_REGIONES) expect(regionSchema.safeParse(region).success, region).toBe(true);
+    expect(regionSchema.safeParse('').success).toBe(false);
+    expect(regionSchema.safeParse('R'.repeat(4_000_000)).success).toBe(false);
   });
 });
 

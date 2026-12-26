@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AGE_LIMITS, PHONE_MIN_LENGTH } from '@/lib/config/rules';
-import { ALL_COMUNAS } from '@/lib/utils/chilean-data';
+import { ALL_COMUNAS, CHILE_REGIONES } from '@/lib/utils/chilean-data';
 
 /** Campos compartidos por los formularios públicos. */
 
@@ -31,6 +31,13 @@ export const comunaSchema = z
   .string({ error: 'La comuna es obligatoria' })
   .trim()
   .refine((val) => comunas.has(val), 'Selecciona una comuna válida');
+
+const regiones = new Set(CHILE_REGIONES.map((r) => r.region));
+
+export const regionSchema = z
+  .string({ error: 'La región es obligatoria' })
+  .trim()
+  .refine((val) => regiones.has(val), 'Selecciona una región válida');
 
 export const coordinateFields = {
   lat: z.coerce.number().min(-90).max(90).optional().nullable(),
