@@ -3,32 +3,21 @@ import { createAlertSchema } from '@/lib/validations/alert';
 import { generateManageToken, hashManageToken } from '@/lib/utils/security';
 import { errorMessage } from '@/lib/utils/errors';
 import { broadcastAlertsUpdate, getAdminClient } from '@/lib/supabase/admin';
-import { isPublicSupabaseConfigured } from '@/lib/config/site';
 import { MAX_BODY_BYTES, RATE_LIMITS } from '@/lib/config/rules';
-import { guardPublicForm, resolvePhotoUrl } from '@/lib/api/public-form';
-import { createClient as createPublicClient } from '@supabase/supabase-js';
+import { guardPublicForm, requireDatabase, resolvePhotoUrl } from '@/lib/api/public-form';
 
 /**
- * GET /api/alerts: Listado público sanitizado de alertas activas usando clave anónima (defensa en profundidad)
+ * GET /api/alerts: Listado público de alertas activas. Lee la vista sanitizada, que solo es accesible para el backend.
  */
 export async function GET(request: NextRequest) {
   try {
-    if (!isPublicSupabaseConfigured()) {
-      return NextResponse.json(
-        { error: 'Base de datos no configurada.', alerts: [] },
-        { status: 503 }
-      );
-    }
+    const unavailable = requireDatabase({ alerts: [] });
+    if (unavailable) return unavailable;
 
     const { searchParams } = new URL(request.url);
     const comuna = searchParams.get('comuna')?.trim();
 
-    const publicClient = createPublicClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      { auth: { persistSession: false, autoRefreshToken: false } }
-    );
-    let query = publicClient
+    let query = getAdminClient()
       .from('missing_alerts_public')
       .select('*')
       .eq('status', 'active')

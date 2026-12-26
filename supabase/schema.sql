@@ -128,9 +128,9 @@ CREATE TRIGGER trigger_missing_alerts_updated_at
 
 -- ==============================================================================
 -- 7. Vistas Públicas Sanitizadas (sin teléfonos, sin medical_notes, sin tokens)
---    Solo las lee el backend (service_role), que publica los datos por la API con
---    límite de peticiones. Con security_invoker aplican los permisos y RLS de quien
---    consulta, no los del propietario de la vista.
+--    Solo las lee el backend (service_role), que publica los datos por la API.
+--    Con security_invoker aplican los permisos y RLS de quien consulta, no los del
+--    propietario de la vista.
 -- ==============================================================================
 CREATE OR REPLACE VIEW public.missing_alerts_public
 WITH (security_invoker = true) AS
