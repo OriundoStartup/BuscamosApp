@@ -33,6 +33,8 @@ export interface RateLimitRule {
 }
 
 export const RATE_LIMITS = {
+  /** Compartido por todas las consultas públicas; holgado porque una red móvil agrupa a muchos usuarios en una IP. */
+  publicRead: { prefix: 'read', max: 120, windowSeconds: 60 },
   createAlert: { prefix: 'create_alert', max: 5, windowSeconds: 3600 },
   updateAlert: { prefix: 'patch_alert', max: 10, windowSeconds: 300 },
   contact: { prefix: 'contact', max: 10, windowSeconds: 300 },

@@ -4,13 +4,16 @@ import { generateManageToken, hashManageToken } from '@/lib/utils/security';
 import { errorMessage } from '@/lib/utils/errors';
 import { broadcastAlertsUpdate, getAdminClient } from '@/lib/supabase/admin';
 import { MAX_BODY_BYTES, RATE_LIMITS } from '@/lib/config/rules';
-import { guardPublicForm, requireDatabase, resolvePhotoUrl } from '@/lib/api/public-form';
+import { enforceReadLimit, guardPublicForm, requireDatabase, resolvePhotoUrl } from '@/lib/api/public-form';
 
 /**
  * GET /api/alerts: Listado público de alertas activas. Lee la vista sanitizada, que solo es accesible para el backend.
  */
 export async function GET(request: NextRequest) {
   try {
+    const limited = await enforceReadLimit(request);
+    if (limited) return limited;
+
     const unavailable = requireDatabase({ alerts: [] });
     if (unavailable) return unavailable;
 

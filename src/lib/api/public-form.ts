@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { isAdminSupabaseConfigured } from '@/lib/config/site';
-import type { RateLimitRule } from '@/lib/config/rules';
+import { RATE_LIMITS, type RateLimitRule } from '@/lib/config/rules';
 import { isAllowedPhotoUrl, uploadImageToStorage } from '@/lib/supabase/admin';
 import { errorMessage } from '@/lib/utils/errors';
 import { getClientIp, isRequestTooLarge } from '@/lib/utils/security';
@@ -22,6 +22,15 @@ export async function enforceRateLimit(
 ): Promise<NextResponse | null> {
   const allowed = await isWithinRateLimit(rule, getClientIp(request.headers));
   return allowed ? null : jsonError(message, 429);
+}
+
+/** Límite común de las consultas públicas (GET). */
+export function enforceReadLimit(request: NextRequest): Promise<NextResponse | null> {
+  return enforceRateLimit(
+    request,
+    RATE_LIMITS.publicRead,
+    'Demasiadas consultas desde esta conexión. Espera un minuto y vuelve a intentar.'
+  );
 }
 
 /** Devuelve una respuesta 503 si el servidor no puede usar la base de datos. */

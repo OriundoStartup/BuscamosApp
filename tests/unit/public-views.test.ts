@@ -12,7 +12,7 @@ describe('Rutas que leen las vistas sanitizadas', () => {
 
   it.each([
     ['GET /api/alerts', () => listAlerts(new NextRequest('http://localhost/api/alerts'))],
-    ['GET /api/matches', () => listMatches()],
+    ['GET /api/matches', () => listMatches(new NextRequest('http://localhost/api/matches'))],
   ])('%s usa la clave del servidor', async (_name, call) => {
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_URL', 'https://abc.supabase.co');
     vi.stubEnv('NEXT_PUBLIC_SUPABASE_ANON_KEY', 'clave-publica');

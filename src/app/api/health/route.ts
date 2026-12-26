@@ -1,4 +1,5 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
+import { enforceReadLimit } from '@/lib/api/public-form';
 import { isAdminSupabaseConfigured } from '@/lib/config/site';
 import { getAdminClient } from '@/lib/supabase/admin';
 
@@ -6,7 +7,10 @@ import { getAdminClient } from '@/lib/supabase/admin';
  * GET /api/health: Endpoint liviano para keep-alive de Supabase (evita pausa de 7 días)
  * sin exponer datos personales.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
+  const limited = await enforceReadLimit(request);
+  if (limited) return limited;
+
   if (!isAdminSupabaseConfigured()) {
     return NextResponse.json(
       { ok: false, database: 'unconfigured' },

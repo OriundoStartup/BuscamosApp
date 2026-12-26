@@ -110,7 +110,7 @@ describe('API route guards & privacy', () => {
 
   it('GET /api/matches returns 503 instead of hardcoded mock data when DB is unconfigured', async () => {
     const { GET } = await import('@/app/api/matches/route');
-    const res = await GET();
+    const res = await GET(new NextRequest('http://localhost/api/matches'));
     const body = await res.json();
     expect(res.status).toBe(503);
     expect(body.matches).toEqual([]);

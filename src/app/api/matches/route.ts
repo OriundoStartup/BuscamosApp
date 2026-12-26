@@ -1,7 +1,7 @@
-import { NextResponse } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getAdminClient } from '@/lib/supabase/admin';
 import { MATCHING } from '@/lib/config/rules';
-import { requireDatabase } from '@/lib/api/public-form';
+import { enforceReadLimit, requireDatabase } from '@/lib/api/public-form';
 import { errorMessage } from '@/lib/utils/errors';
 import { evaluateMatch } from '@/lib/utils/matching';
 import type { FoundReportPublic, MatchPair, MissingAlertPublic } from '@/lib/types/database';
@@ -9,8 +9,11 @@ import type { FoundReportPublic, MatchPair, MissingAlertPublic } from '@/lib/typ
 /**
  * GET /api/matches: Cruza alertas activas y reportes pendientes desde vistas públicas sanitizadas.
  */
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
+    const limited = await enforceReadLimit(request);
+    if (limited) return limited;
+
     const unavailable = requireDatabase({ matches: [] });
     if (unavailable) return unavailable;
 

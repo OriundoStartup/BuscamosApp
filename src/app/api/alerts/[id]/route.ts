@@ -6,13 +6,16 @@ import { errorMessage } from '@/lib/utils/errors';
 import { verifyManageToken } from '@/lib/utils/security';
 import { isUuid } from '@/lib/utils/uuid';
 import { RATE_LIMITS } from '@/lib/config/rules';
-import { enforceRateLimit, jsonError, requireDatabase } from '@/lib/api/public-form';
+import { enforceRateLimit, enforceReadLimit, jsonError, requireDatabase } from '@/lib/api/public-form';
 
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    const limited = await enforceReadLimit(request);
+    if (limited) return limited;
+
     const { id: alertId } = await params;
     if (!isUuid(alertId)) return jsonError('ID de alerta inválido', 400);
 
