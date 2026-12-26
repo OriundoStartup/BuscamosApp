@@ -55,7 +55,7 @@
 - `GET /api/matches` — Cruce heurístico real entre alertas activas y reportes pendientes.
 - `POST /api/reports` — Registra denuncias ciudadanas (exige Turnstile y rate limit).
 - `GET / PATCH /api/moderation` — Panel de moderación protegido por Supabase Auth + rol `moderator`.
-- `POST /api/cron/cleanup` — Ejecuta expiración y anonimización (`cleanup_expired_alerts`), protegido por `Authorization: Bearer <CRON_SECRET>`.
+- `POST /api/cron/cleanup` — Ejecuta expiración y anonimización (`cleanup_expired_alerts`), protegido por `Authorization: Bearer <CRON_SECRET>`. En Vercel se ejecuta a diario (07:00 UTC) mediante `schedules` en `vercel.json`.
 
 ---
 
@@ -73,7 +73,8 @@
 ## Próximos pasos recomendados
 
 - Revisión legal especializada de los borradores de privacidad y términos bajo Ley 19.628 / 21.719.
-- Configurar cron externo para `/api/cron/cleanup` (retención/anonimización automática) y `/api/health` (keep-alive).
+- Definir `CRON_SECRET` en Vercel (mínimo 16 caracteres): sin él, la limpieza diaria responde 503 y no anonimiza nada.
+- Si no se despliega en Vercel, configurar un cron externo para `/api/cron/cleanup`.
 - Alianzas con municipalidades (14XX), SENAMA y organizaciones comunitarias.
 - Notificaciones push / WhatsApp Cloud o Telegram cuando surja una coincidencia en la misma comuna.
 - Crear la base de Upstash Redis al desplegar en Vercel y agregar pruebas E2E en navegador real con Playwright.
