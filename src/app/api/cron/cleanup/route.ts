@@ -4,9 +4,31 @@ import { errorMessage } from '@/lib/utils/errors';
 import { deletePhotosFromStorage, getAdminClient } from '@/lib/supabase/admin';
 import { SITE_CONFIG, isAdminSupabaseConfigured } from '@/lib/config/site';
 
+const PHOTO_PAGE_SIZE = 500;
+/** Cubre los registros que vencen entre la consulta de fotos y la anonimización, y el desfase de reloj con la BD. */
+const CLOCK_MARGIN_MS = 5 * 60 * 1000;
+
+type PhotoPage = PromiseLike<{
+  data: { photo_url: string | null }[] | null;
+  error: { message: string } | null;
+}>;
+
+/** Borra las fotos página a página. Lanza ante cualquier fallo, para no anonimizar sin haberlas borrado. */
+async function deletePhotos(fetchPage: (from: number, to: number) => PhotoPage): Promise<number> {
+  let deleted = 0;
+  for (let from = 0; ; from += PHOTO_PAGE_SIZE) {
+    const { data, error } = await fetchPage(from, from + PHOTO_PAGE_SIZE - 1);
+    if (error) throw new Error(`No se pudieron consultar las fotos: ${error.message}`);
+    const rows = data ?? [];
+    deleted += await deletePhotosFromStorage(rows.map((row) => row.photo_url));
+    if (rows.length < PHOTO_PAGE_SIZE) return deleted;
+  }
+}
+
 /**
  * POST /api/cron/cleanup:
  * 1) Elimina físicamente las fotografías en Supabase Storage de registros a anonimizar.
+ *    Si falla se detiene: anonimizar borra el enlace a la foto y ya no se podría localizar.
  * 2) Ejecuta expiración y anonimización en PostgreSQL (`cleanup_expired_alerts`).
  * Protegido por cabecera `Authorization: Bearer <CRON_SECRET>`.
  */
@@ -34,32 +56,32 @@ export async function POST(request: NextRequest) {
 
   try {
     const admin = getAdminClient();
-    const cutoffIso = new Date(
-      Date.now() - SITE_CONFIG.retentionDays * 24 * 60 * 60 * 1000
-    ).toISOString();
+    const now = Date.now() + CLOCK_MARGIN_MS;
+    const nowIso = new Date(now).toISOString();
+    const cutoffIso = new Date(now - SITE_CONFIG.retentionDays * 24 * 60 * 60 * 1000).toISOString();
 
-    // Recolectar URLs de fotos de alertas y reportes que serán anonimizados
-    const [{ data: alertsToClean }, { data: foundToClean }] = await Promise.all([
+    const deletedAlertPhotos = await deletePhotos((from, to) =>
       admin
         .from('missing_alerts')
         .select('photo_url')
         .in('status', ['found', 'closed'])
         .is('anonymized_at', null)
-        .lte('updated_at', cutoffIso),
+        .lte('updated_at', cutoffIso)
+        .order('id')
+        .range(from, to)
+    );
+
+    // Incluye los pendientes vencidos: cleanup_expired_alerts los resuelve y anonimiza en la misma ejecución
+    const deletedFoundPhotos = await deletePhotos((from, to) =>
       admin
         .from('found_reports')
         .select('photo_url')
-        .eq('status', 'resolved')
+        .or(`status.eq.resolved,and(status.eq.pending,expires_at.lte."${nowIso}")`)
         .is('anonymized_at', null)
-        .lte('created_at', cutoffIso),
-    ]);
-
-    const photoUrls = [
-      ...(alertsToClean || []).map((r) => r.photo_url as string | null),
-      ...(foundToClean || []).map((r) => r.photo_url as string | null),
-    ].filter(Boolean);
-
-    const deletedPhotos = await deletePhotosFromStorage(photoUrls);
+        .lte('created_at', cutoffIso)
+        .order('id')
+        .range(from, to)
+    );
 
     const { data, error } = await admin.rpc('cleanup_expired_alerts', {
       p_retention_days: SITE_CONFIG.retentionDays,
@@ -72,7 +94,7 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json({
       ok: true,
-      deletedPhotos,
+      deletedPhotos: deletedAlertPhotos + deletedFoundPhotos,
       result: data,
     });
   } catch (err) {

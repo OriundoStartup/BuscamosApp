@@ -258,6 +258,7 @@ export async function uploadImageToStorage(base64Data: string): Promise<string> 
 
 /**
  * Elimina archivos reales del bucket de Storage a partir de sus URLs públicas (cumplimiento derecho al olvido).
+ * Lanza si Storage rechaza el borrado.
  */
 export async function deletePhotosFromStorage(photoUrls: (string | null | undefined)[]): Promise<number> {
   const objectPaths: string[] = [];
@@ -279,8 +280,7 @@ export async function deletePhotosFromStorage(photoUrls: (string | null | undefi
   const admin = getAdminClient();
   const { error } = await admin.storage.from(STORAGE_BUCKET).remove(objectPaths);
   if (error) {
-    console.error('Error eliminando fotos de Storage:', error.message);
-    return 0;
+    throw new Error(`No se pudieron eliminar fotos de Storage: ${error.message}`);
   }
 
   return objectPaths.length;
